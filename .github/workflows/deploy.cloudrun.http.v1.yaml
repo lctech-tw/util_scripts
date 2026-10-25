@@ -58,6 +58,9 @@ on:
         required: false
         type: string
         default: "internal-and-cloud-load-balancing"
+      GCP_CLOUD_RUN_SERVICE_ACCOUNT:
+        required: false
+        type: string
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -95,4 +98,6 @@ jobs:
             $VARS_CONFIG_FILE \
             --min-instances "${{inputs.GCP_CLOUD_RUN_SIZE_MIN}}" \
             --max-instances "${{inputs.GCP_CLOUD_RUN_SIZE_MAX}}" \
-            --ingress "${{inputs.GCP_CLOUD_RUN_INGRESS_TYPE}}" 
+            --ingress "${{inputs.GCP_CLOUD_RUN_INGRESS_TYPE}}" \
+            $([[ -n "${{inputs.GCP_CLOUD_RUN_SERVICE_ACCOUNT}}" ]] && echo "--service-account ${{inputs.GCP_CLOUD_RUN_SERVICE_ACCOUNT}}")
+
