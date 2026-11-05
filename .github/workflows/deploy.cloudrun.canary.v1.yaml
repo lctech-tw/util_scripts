@@ -3,28 +3,28 @@ on:
   workflow_call:
     inputs:
       ZMODE:
-        description: "Mode"
+        description: Mode
         required: false
         type: string
         default: prod
       APP_DOCKER_REPOSITORIES:
-        description: "Docker repositories name"
+        description: Docker repositories name
         required: true
         type: string
       APP_NAME:
-        description: "App name"
+        description: App name
         required: true
         type: string
       GCP_PROJECT:
-        description: "GCP project"
+        description: GCP project
         required: true
         type: string
       GCP_CLOUD_RUN_NAME:
-        description: "GCP cloudrun name"
+        description: GCP cloudrun name
         required: true
         type: string
       GCP_CLOUD_RUN_REGION:
-        description: "GCP cloudrun region"
+        description: GCP cloudrun region
         required: true
         type: string
       GCP_CLOUD_RUN_PORT:
@@ -41,93 +41,95 @@ on:
       GCP_CLOUD_RUN_MEM:
         required: false
         type: string
-        default: "1Gi"
+        default: 1Gi
       GCP_CLOUD_RUN_CONFIG_FILE_PATH:
         required: false
         type: string
         default: ""
       CANARY_TRAFFIC_PERCENT:
-        description: "Percentage of traffic to route to canary (0-100)"
+        description: Percentage of traffic to route to canary (0-100)
         required: false
         type: string
         default: "10"
+      PROMOTE:
+        description: Explicitly promote this run's verified canary to 100 percent
+        required: false
+        type: boolean
+        default: false
+      IMAGE_DIGEST:
+        description: Optional sha256:hex image digest; overrides legacy image tag
+        required: false
+        type: string
+        default: ""
+    outputs:
+      canary_revision:
+        value: ${{ jobs.deploy-canary.outputs.revision }}
+      stable_revision:
+        value: ${{ jobs.deploy-canary.outputs.stable_revision }}
+      canary_url:
+        value: ${{ jobs.deploy-canary.outputs.url }}
+    secrets:
+      GCP_SA_KEY_GITHUB_CI:
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: cloudrun-${{ inputs.GCP_PROJECT }}-${{ inputs.GCP_CLOUD_RUN_REGION }}-${{ inputs.GCP_CLOUD_RUN_NAME }}-http
+  cancel-in-progress: false
 jobs:
   deploy-canary:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      revision: ${{ steps.canary.outputs.revision }}
+      stable_revision: ${{ steps.canary.outputs.stable_revision }}
+      url: ${{ steps.canary.outputs.url }}
     steps:
-      - uses: actions/checkout@v7
-      - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
-
-      - name: 🚀 Deploy Canary Revision
-        run: |
-          echo "@ Deploying canary: ${{inputs.GCP_PROJECT}} -> ${{inputs.GCP_CLOUD_RUN_NAME}} -> ${{inputs.ZMODE}}"
-          REVISION_NAME="${{inputs.GCP_CLOUD_RUN_NAME}}-http-canary-${{github.run_number}}"
-
-          if [ "${{inputs.GCP_CLOUD_RUN_CONFIG_FILE_PATH}}" != "" ]; then
-            gcloud run deploy ${{inputs.GCP_CLOUD_RUN_NAME}}-http \
-              --project ${{inputs.GCP_PROJECT}} \
-              --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
-              --image "${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-${{github.run_number}}" \
-              --cpu "${{inputs.GCP_CLOUD_RUN_CPU}}" \
-              --memory "${{inputs.GCP_CLOUD_RUN_MEM}}" \
-              --port "${{inputs.GCP_CLOUD_RUN_PORT}}" \
-              --vpc-connector "${{inputs.GCP_CLOUD_RUN_VPC}}" \
-              --env-vars-file ${{inputs.GCP_CLOUD_RUN_CONFIG_FILE_PATH}}/${{inputs.ZMODE}}.yaml \
-              --revision-suffix "canary-${{github.run_number}}" \
-              --no-traffic \
-              --tag canary
-          else
-            gcloud run deploy ${{inputs.GCP_CLOUD_RUN_NAME}}-http \
-              --project ${{inputs.GCP_PROJECT}} \
-              --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
-              --image "${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-${{github.run_number}}" \
-              --cpu "${{inputs.GCP_CLOUD_RUN_CPU}}" \
-              --memory "${{inputs.GCP_CLOUD_RUN_MEM}}" \
-              --port "${{inputs.GCP_CLOUD_RUN_PORT}}" \
-              --vpc-connector "${{inputs.GCP_CLOUD_RUN_VPC}}" \
-              --revision-suffix "canary-${{github.run_number}}" \
-              --no-traffic \
-              --tag canary
-          fi
-
-      - name: 🔀 Route Traffic to Canary
-        run: |
-          echo "@ Routing ${{inputs.CANARY_TRAFFIC_PERCENT}}% traffic to canary"
-          STABLE_TRAFFIC=$((100 - ${{inputs.CANARY_TRAFFIC_PERCENT}}))
-
-          gcloud run services update-traffic ${{inputs.GCP_CLOUD_RUN_NAME}}-http \
-            --project ${{inputs.GCP_PROJECT}} \
-            --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
-            --to-revisions LATEST=${{inputs.CANARY_TRAFFIC_PERCENT}} \
-            --to-tags stable=${STABLE_TRAFFIC}
-
-          echo "✅ Canary deployment complete"
-          echo "🔗 Canary URL: https://canary---${{inputs.GCP_CLOUD_RUN_NAME}}-http-${{hashFiles('**')}}.${{inputs.GCP_CLOUD_RUN_REGION}}.run.app"
-
+          persist-credentials: false
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY_GITHUB_CI }}
+      - name: Deploy and route exact canary revision
+        id: canary
+        env:
+          CANARY_PROJECT: ${{ inputs.GCP_PROJECT }}
+          CANARY_SERVICE_NAME: ${{ inputs.GCP_CLOUD_RUN_NAME }}
+          CANARY_REGION: ${{ inputs.GCP_CLOUD_RUN_REGION }}
+          CANARY_ZMODE: ${{ inputs.ZMODE }}
+          CANARY_RUN_NUMBER: ${{ github.run_number }}
+          CANARY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          CANARY_IMAGE_REPOSITORY: ${{ inputs.APP_DOCKER_REPOSITORIES }}
+          CANARY_APP_NAME: ${{ inputs.APP_NAME }}
+          CANARY_IMAGE_DIGEST: ${{ inputs.IMAGE_DIGEST }}
+          CANARY_CPU: ${{ inputs.GCP_CLOUD_RUN_CPU }}
+          CANARY_MEMORY: ${{ inputs.GCP_CLOUD_RUN_MEM }}
+          CANARY_PORT: ${{ inputs.GCP_CLOUD_RUN_PORT }}
+          CANARY_VPC_CONNECTOR: ${{ inputs.GCP_CLOUD_RUN_VPC }}
+          CANARY_CONFIG_FILE_PATH: ${{ inputs.GCP_CLOUD_RUN_CONFIG_FILE_PATH }}
+          CANARY_PERCENT: ${{ inputs.CANARY_TRAFFIC_PERCENT }}
+        uses: lctech-tw/util_actions/.github/actions/deploy-canary@main
+        with:
+          mode: deploy
   promote-canary:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: deploy-canary
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.PROMOTE && needs.deploy-canary.result == 'success'
     steps:
-      - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
-          credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
-
-      - name: ✅ Promote Canary to Stable
-        run: |
-          echo "@ Promoting canary to stable (100% traffic)"
-          gcloud run services update-traffic ${{inputs.GCP_CLOUD_RUN_NAME}}-http \
-            --project ${{inputs.GCP_PROJECT}} \
-            --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
-            --to-latest
-
-          gcloud run services update-traffic ${{inputs.GCP_CLOUD_RUN_NAME}}-http \
-            --project ${{inputs.GCP_PROJECT}} \
-            --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
-            --update-tags stable=LATEST
-
-          echo "🎉 Canary promoted to stable"
+          credentials_json: ${{ secrets.GCP_SA_KEY_GITHUB_CI }}
+      - name: Promote verified canary revision
+        env:
+          CANARY_PROJECT: ${{ inputs.GCP_PROJECT }}
+          CANARY_SERVICE_NAME: ${{ inputs.GCP_CLOUD_RUN_NAME }}
+          CANARY_REGION: ${{ inputs.GCP_CLOUD_RUN_REGION }}
+          CANARY_REVISION: ${{ needs.deploy-canary.outputs.revision }}
+          CANARY_STABLE_REVISION: ${{ needs.deploy-canary.outputs.stable_revision }}
+        uses: lctech-tw/util_actions/.github/actions/deploy-canary@main
+        with:
+          mode: promote

@@ -1,40 +1,50 @@
 name: notify.v1
-on:
+'on':
   workflow_call:
     inputs:
       CI_STATUS:
-        description: "Status of CI, can be success, skipped, cancelled, or failure"
+        description: Status of CI, can be success, skipped, cancelled, or failure
         required: true
         type: string
       GROUP:
-        default: "jkf"
-        description: "Slack group name, can be [ jkf, jvid, jkface ]"
+        default: jkf
+        description: Slack group name, can be [ jkf, jvid, jkface ]
         required: false
         type: string
+    secrets:
+      GCP_SA_KEY_GITHUB_CI:
+        required: true
+permissions:
+  contents: read
 jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
       - name: ⚙️ Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
       - name: 📨 Notification via Slack
         if: always()
+        env:
+          CI_VALUE_1: ${{inputs.CI_STATUS}}
+          CI_VALUE_2: ${{inputs.GROUP}}
         run: |
-          curl -sLJO https://raw.githubusercontent.com/lctech-tw/util_scripts/main/notify_slack.sh 
-          case "${{inputs.CI_STATUS}}" in
+          curl -sLJO https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/notify_slack.sh
+          case "${CI_VALUE_1}" in
             success)
               echo "Run slack on Success (O)"
-              bash ./notify_slack.sh -s -g=${{inputs.GROUP}}
+              bash ./notify_slack.sh -s -g=${CI_VALUE_2}
               ;;
             cancelled)
               echo "Run slack on Skipped (-) ----------------"
               ;;
             failure|skipped)
               echo "Run slack on Fail (X)"
-              bash ./notify_slack.sh -f -g=${{inputs.GROUP}}
+              bash ./notify_slack.sh -f -g=${CI_VALUE_2}
               ;;
           esac

@@ -1,4 +1,7 @@
 #! /bin/bash
+# Disable tracing before handling webhook credentials, including bash -x invocations.
+set +x
+: "${GOOGLE_CHAT_WEBHOOK_URL:?Set GOOGLE_CHAT_WEBHOOK_URL through a secret environment variable}"
 
 GITHUB_EVENT_NAME=push
 BRANCH_NAME=master
@@ -34,7 +37,7 @@ curl -X POST -H "Content-Type: application/json" \
   }
 
 ' \
-    "https://chat.googleapis.com/v1/spaces/AAAAQkdkW-c/messages?key=AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI&token=CgIDE2tdHII5Krts4qONzvgsARcEEgmsbEU2ZS0zFlo="
+    "${GOOGLE_CHAT_WEBHOOK_URL}"
 
 
 
@@ -75,4 +78,4 @@ curl -X POST -H "Content-Type: application/json" \
 #   }
 
 # ' \
-#     "https://chat.googleapis.com/v1/spaces/AAAAQkdkW-c/messages?key=AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI&token=CgIDE2tdHII5Krts4qONzvgsARcEEgmsbEU2ZS0zFlo="
+#     "${GOOGLE_CHAT_WEBHOOK_URL}"

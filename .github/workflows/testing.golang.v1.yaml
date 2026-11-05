@@ -1,110 +1,145 @@
 name: testing.golang.v1
-on:
+'on':
   workflow_call:
     inputs:
       DB_TABLE_NAME:
-        description: "DB table name"
+        description: DB table name
         required: true
         type: string
       GO_BUILD_PATH:
-        description: "File [main.go] path"
+        description: File [main.go] path
         required: false
         type: string
-        default: "./cmd/server/"
+        default: ./cmd/server/
       PRE_TEST_SCRIPT_PATH:
-        description: "Pre test script path"
+        description: Pre test script path
         required: false
         type: string
-        default: "./.github/testing"
+        default: ./.github/testing
       PRE_TEST_SCRIPT_FILE:
-        description: "Pre test script file"
+        description: Pre test script file
         required: false
         type: string
-        default: "psql-init.sh"
+        default: psql-init.sh
       TEST_COVERAGE_PATH:
-        description: "Test coverage path for go test command"
-        required: true
+        description: Test coverage path for go test command
+        required: false
         type: string
-        default: "./transport/...,./internal/service,./internal/repo"
+        default: ./transport/...,./internal/service,./internal/repo
       TEST_MAIN_PATH:
-        description: "Test path for go test command"
-        required: true
+        description: Test path for go test command
+        required: false
         type: string
-        default: "./test/integration"
+        default: ./test/integration
       TEST_COVERAGE_THRESHOLD:
-        description: "Test coverage threshold percentage"
+        description: Test coverage threshold percentage
         required: false
         type: number
         default: 70
       IS_NEED_SCAN_FLOW:
-        description: "run scan"
+        description: run scan
         required: false
         type: boolean
         default: true
+    secrets:
+      GH_APP_CREDENTIALS_TOKEN:
+        required: false
+      GH_APP_PRIVATE_KEY:
+        required: false
+permissions:
+  contents: read
 jobs:
   scan:
     runs-on: ubuntu-latest
     if: inputs.IS_NEED_SCAN_FLOW
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@v7
-      - name: ⚙️ Obtain GitHub App Installation Access Token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: GitHub App authentication
         id: githubAppAuth
-        run: |
-          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
-          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
-      - name: ⚙️ Setting GitHub Auth
-        run: git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
-        env:
-          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
+        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
+        with:
+          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
+          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
+          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
+          permission_contents: read
       - name: Pre Scan - Set up Golang
         run: |
           go mod tidy
           go mod vendor
+      - name: Clear private dependency credentials
+        if: always()
+        uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
       - name: 🔍 Run Go security Scanner
-        uses: securego/gosec@master
+        uses: securego/gosec@359a2c3f87dbe093c4dc1a89059645f3d7418c54
         with:
-          args: " -no-fail ./..."
+          args: ./...
   testing:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: ⚙️ Obtain GitHub App Installation Access Token
-        id: githubAppAuth
-        run: |
-          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
-          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
-      - name: ⚙️ Setting GitHub Auth
-        run: git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
-        env:
-          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
-      - name: ⚙️ Set up Golang
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          go-version-file: "./go.mod"
+          persist-credentials: false
+      - name: GitHub App authentication
+        id: githubAppAuth
+        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
+        with:
+          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
+          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
+          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
+          permission_contents: read
+      - name: ⚙️ Set up Golang
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: ./go.mod
+      - name: Download private dependencies
+        run: go mod download
+      - name: Clear private dependency credentials
+        if: always()
+        uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
       - name: ⚙️ Init db server
+        env:
+          CI_VALUE_1: ${{inputs.DB_TABLE_NAME}}
+          CI_VALUE_2: ${{inputs.PRE_TEST_SCRIPT_PATH}}
+          CI_VALUE_3: ${{inputs.PRE_TEST_SCRIPT_FILE}}
         run: |
           docker run -it --rm -p 6379:6379 redis &
           docker run --rm --name psql \
                       -p 5432:5432 \
                       -e POSTGRES_USER=postgres \
                       -e POSTGRES_PASSWORD=12345678 \
-                      -e POSTGRES_DB=${{inputs.DB_TABLE_NAME}} \
+                      -e POSTGRES_DB=${CI_VALUE_1} \
                       -e POSTGRES_ENCODING=UTF8 \
                       -e POSTGRES_LC_ALL=en_US.UTF-8 \
-                      -v ${{inputs.PRE_TEST_SCRIPT_PATH}}/:/test/ \
+                      -v ${CI_VALUE_2}/:/test/ \
                       -d postgres &
           until PGPASSWORD=12345678 psql -U postgres -h 127.0.0.1 -p 5432 -w &>/dev/null
           do
             echo "Waiting for PostgreSQL..."
             sleep 1
           done
-          docker exec -t psql bash /test/${{inputs.PRE_TEST_SCRIPT_FILE}} &
+          docker exec -t psql bash /test/${CI_VALUE_3} &
       - name: ⚙️ Build Golang / Run Tests
+        env:
+          CI_VALUE_1: ${{inputs.GO_BUILD_PATH}}
+          CI_VALUE_2: ${{inputs.TEST_COVERAGE_PATH}}
+          CI_VALUE_3: ${{inputs.TEST_MAIN_PATH}}
         run: |
-          cd ${{inputs.GO_BUILD_PATH}} && go build . && cd -
+          cd -- "$CI_VALUE_1"
+          go build .
+          cd - >/dev/null
           go mod vendor
-          go test -cover -coverpkg "${{inputs.TEST_COVERAGE_PATH}}" "${{inputs.TEST_MAIN_PATH}}" -coverprofile=coverage.out
+          go test -cover -coverpkg "${CI_VALUE_2}" "${CI_VALUE_3}" -coverprofile=coverage.out
           go tool cover -func coverage.out
       - name: 🛡️ Quality Gate - Test coverage shall be above threshold
         env:

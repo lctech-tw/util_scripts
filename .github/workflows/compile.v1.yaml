@@ -1,37 +1,40 @@
 name: compile.v1
-on:
+'on':
   workflow_call:
     inputs:
       stable-mode:
-        description: "Optional: markdown format"
-        default: "true"
+        description: 'Optional: markdown format'
+        default: 'true'
         type: string
-
       compile-mode:
-        description: "Optional: compile mode"
-        default: "neo"
+        description: 'Optional: compile mode'
+        default: neo
         type: string
-
       buf-build:
-        description: "Optional: buf build"
-        default: "false"
+        description: 'Optional: buf build'
+        default: 'false'
         type: string
-
       buf-format:
-        description: "Optional: buf format"
-        default: "false"
+        description: 'Optional: buf format'
+        default: 'false'
         type: string
-
       buf-lint:
-        description: "Optional: buf lint"
-        default: "false"
+        description: 'Optional: buf lint'
+        default: 'false'
         type: string
-
       buf-breaking:
-        description: "Optional: buf breaking"
-        default: "false"
+        description: 'Optional: buf breaking'
+        default: 'false'
         type: string
-
+    secrets:
+      GH_APP_CREDENTIALS_TOKEN:
+        required: false
+      GH_APP_PRIVATE_KEY:
+        required: false
+      GH_PACKAGES_TOKEN:
+        required: false
+permissions:
+  contents: read
 jobs:
   compile:
     runs-on: ubuntu-latest
@@ -40,19 +43,25 @@ jobs:
       packages: write
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
-      - name: ⚙️ Obtain GitHub App Installation Access Token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: GitHub App authentication
         id: githubAppAuth
-        run: |
-          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{ secrets.GH_APP_CREDENTIALS_TOKEN }})
-          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
+        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
+        with:
+          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
+          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
+          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
+          permission_contents: write
       - name: Setup Git
         run: |
-          git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-        env:
-          GITHUB_TOKEN: ${{ steps.githubAppAuth.outputs.token }}
       - name: Update Version
         run: |
           function _Update {
@@ -77,22 +86,19 @@ jobs:
           }
           _Update
           _RenamePackage
-
       - name: Generate Protobuf Code
         uses: lctech-tw/protobuf-codegen-action@main
         with:
           version: ${{ env.TAG_VERSION }}
           stable-mode: ${{ inputs.stable-mode }}
           compile-mode: ${{ inputs.compile-mode }}
-
       - name: <Buf> Run Buf Build
-        uses: bufbuild/buf-action@v0
+        uses: bufbuild/buf-action@5ba95120ae70af2bc6c6e924b8746302fb8137c6
         if: inputs.buf-build != 'false'
         with:
           format: ${{ inputs.buf-format }}
           lint: ${{ inputs.buf-lint }}
           breaking: ${{ inputs.buf-breaking }}
-
       - name: <GoLang> Check go.mod
         run: |
           # Create go.mod if it doesn't exist
@@ -100,11 +106,12 @@ jobs:
               echo "Creating go.mod"
               go mod init github.com/"$GITHUB_REPOSITORY"
           fi
-      - name: <NPM> Authenticate with GitHub Package Registry
-        run: |
-          echo "//npm.pkg.github.com:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc
-          echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc
-          echo "@$GITHUB_REPOSITORY_OWNER=https://npm.pkg.github.com/$GITHUB_REPOSITORY_OWNER" >> .npmrc
+      - name: Authenticate private package registry
+        uses: lctech-tw/util_actions/.github/actions/auth-npm@main
+        with:
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
       - name: <NPM> Reset .npmignore file
         run: |
           cat <<EOL >| .npmignore
@@ -130,7 +137,7 @@ jobs:
       - name: <NPM> Install & Publish Package
         run: |
           echo "🐱 NPM Publish Start"
-          rm -f package-lock.json 
+          rm -f package-lock.json
           npm install
           npm publish
           echo "🐱 NPM Publish Done"
@@ -148,5 +155,5 @@ jobs:
       - name: Auto Commit Changes
         uses: lctech-tw/git-auto-commit-action@v5
         with:
-          tagging_message: "v${{ env.TAG_VERSION }}"
-          commit_message: "Auto-Compile - ${{ github.event.head_commit.message }}"
+          tagging_message: v${{ env.TAG_VERSION }}
+          commit_message: Auto-Compile - ${{ github.event.head_commit.message }}

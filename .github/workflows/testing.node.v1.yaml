@@ -1,142 +1,192 @@
 name: testing.node.v1
-on:
+'on':
   workflow_call:
     inputs:
       NODE_VERSION:
-        description: "Node.js version (if not using .nvmrc)"
+        description: Node.js version (if not using .nvmrc)
         required: false
         type: string
-        default: ""
+        default: ''
       TEST_SCRIPT:
-        description: "NPM script to run tests"
+        description: NPM script to run tests
         required: false
         type: string
-        default: "test"
+        default: test
       LINT_SCRIPT:
-        description: "NPM script to run linting"
+        description: NPM script to run linting
         required: false
         type: string
-        default: "lint"
+        default: lint
       COVERAGE_THRESHOLD:
-        description: "Minimum test coverage percentage"
+        description: Minimum test coverage percentage
         required: false
         type: number
         default: 80
       USE_PNPM:
-        description: "Use pnpm instead of npm"
+        description: Use pnpm instead of npm
         required: false
         type: boolean
         default: true
+      FROZEN_LOCKFILE:
+        description: Add pnpm lockfile strictness; false preserves the existing installation behavior
+        required: false
+        type: boolean
+        default: false
+      INSTALL_SCRIPTS:
+        description: Allow dependency lifecycle scripts; disable after verifying project compatibility
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      GH_APP_CREDENTIALS_TOKEN:
+        required: false
+      GH_APP_PRIVATE_KEY:
+        required: false
+      GH_PACKAGES_TOKEN:
+        required: false
+permissions:
+  contents: read
+  packages: read
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@v7
-
-      - name: 🔐 Obtain GitHub App Installation Access Token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: GitHub App authentication
         id: githubAppAuth
-        run: |
-          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
-          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
-
-      - name: 🔧 Configure GitHub authentication
-        run: |
-          git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
-          rm -rf .npmrc
-          echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc
-          echo "@lctech-tw:registry=https://npm.pkg.github.com/" >> .npmrc
-        env:
-          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
-
+        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
+        with:
+          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
+          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
+          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
+          permission_contents: read
+      - name: Authenticate private package registry
+        uses: lctech-tw/util_actions/.github/actions/auth-npm@main
+        with:
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
       - name: ⚙️ Set up Pnpm
         if: inputs.USE_PNPM
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
           version: latest
-
       - name: ⚙️ Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: ${{ inputs.NODE_VERSION != '' && inputs.NODE_VERSION || null }}
           node-version-file: ${{ inputs.NODE_VERSION == '' && '.nvmrc' || null }}
           cache: ${{ inputs.USE_PNPM && 'pnpm' || 'npm' }}
-
       - name: 📦 Install dependencies
+        env:
+          CI_VALUE_1: ${{inputs.USE_PNPM}}
+          STRICT_LOCKFILE: ${{ inputs.FROZEN_LOCKFILE }}
+          INSTALL_SCRIPTS: ${{ inputs.INSTALL_SCRIPTS }}
         run: |
-          if [ "${{inputs.USE_PNPM}}" == "true" ]; then
-            pnpm install --frozen-lockfile
+          install_flags=()
+          if [[ "$INSTALL_SCRIPTS" == false ]]; then install_flags+=(--ignore-scripts); fi
+          pnpm_flags=("${install_flags[@]}")
+          if [[ "$STRICT_LOCKFILE" == true ]]; then pnpm_flags+=(--frozen-lockfile); fi
+          if [ "${CI_VALUE_1}" == "true" ]; then
+            pnpm install --frozen-lockfile "${pnpm_flags[@]}"
           else
-            npm ci
+            npm ci "${install_flags[@]}"
           fi
-
+      - name: Clear private dependency credentials
+        if: always()
+        uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
       - name: 🔍 Run linting
+        env:
+          CI_VALUE_1: ${{inputs.USE_PNPM}}
+          CI_VALUE_2: ${{inputs.LINT_SCRIPT}}
         run: |
-          if [ "${{inputs.USE_PNPM}}" == "true" ]; then
-            pnpm run ${{inputs.LINT_SCRIPT}}
+          if [ "${CI_VALUE_1}" == "true" ]; then
+            pnpm run ${CI_VALUE_2}
           else
-            npm run ${{inputs.LINT_SCRIPT}}
+            npm run ${CI_VALUE_2}
           fi
-
   test:
     runs-on: ubuntu-latest
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@v7
-
-      - name: 🔐 Obtain GitHub App Installation Access Token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: GitHub App authentication
         id: githubAppAuth
-        run: |
-          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
-          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
-
-      - name: 🔧 Configure GitHub authentication
-        run: |
-          git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
-          rm -rf .npmrc
-          echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc
-          echo "@lctech-tw:registry=https://npm.pkg.github.com/" >> .npmrc
-        env:
-          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
-
+        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
+        with:
+          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
+          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
+          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
+          permission_contents: read
+      - name: Authenticate private package registry
+        uses: lctech-tw/util_actions/.github/actions/auth-npm@main
+        with:
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
       - name: ⚙️ Set up Pnpm
         if: inputs.USE_PNPM
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
           version: latest
-
       - name: ⚙️ Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: ${{ inputs.NODE_VERSION != '' && inputs.NODE_VERSION || null }}
           node-version-file: ${{ inputs.NODE_VERSION == '' && '.nvmrc' || null }}
           cache: ${{ inputs.USE_PNPM && 'pnpm' || 'npm' }}
-
       - name: 📦 Install dependencies
+        env:
+          CI_VALUE_1: ${{inputs.USE_PNPM}}
+          STRICT_LOCKFILE: ${{ inputs.FROZEN_LOCKFILE }}
+          INSTALL_SCRIPTS: ${{ inputs.INSTALL_SCRIPTS }}
         run: |
-          if [ "${{inputs.USE_PNPM}}" == "true" ]; then
-            pnpm install --frozen-lockfile
+          install_flags=()
+          if [[ "$INSTALL_SCRIPTS" == false ]]; then install_flags+=(--ignore-scripts); fi
+          pnpm_flags=("${install_flags[@]}")
+          if [[ "$STRICT_LOCKFILE" == true ]]; then pnpm_flags+=(--frozen-lockfile); fi
+          if [ "${CI_VALUE_1}" == "true" ]; then
+            pnpm install --frozen-lockfile "${pnpm_flags[@]}"
           else
-            npm ci
+            npm ci "${install_flags[@]}"
           fi
-
+      - name: Clear private dependency credentials
+        if: always()
+        uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
       - name: 🧪 Run tests with coverage
+        env:
+          CI_VALUE_1: ${{inputs.USE_PNPM}}
+          CI_VALUE_2: ${{inputs.TEST_SCRIPT}}
         run: |
-          if [ "${{inputs.USE_PNPM}}" == "true" ]; then
-            pnpm run ${{inputs.TEST_SCRIPT}} -- --coverage
+          if [ "${CI_VALUE_1}" == "true" ]; then
+            pnpm run ${CI_VALUE_2} -- --coverage
           else
-            npm run ${{inputs.TEST_SCRIPT}} -- --coverage
+            npm run ${CI_VALUE_2} -- --coverage
           fi
-
       - name: 📊 Check coverage threshold
+        env:
+          CI_VALUE_1: ${{inputs.COVERAGE_THRESHOLD}}
         run: |
           echo "檢查測試覆蓋率是否達到門檻..."
-          echo "門檻值: ${{inputs.COVERAGE_THRESHOLD}}%"
+          echo "門檻值: ${CI_VALUE_1}%"
           # Parse coverage from coverage report (assuming Jest or similar)
           if [ -f "coverage/coverage-summary.json" ]; then
             TOTAL_COVERAGE=$(cat coverage/coverage-summary.json | jq '.total.lines.pct')
             echo "目前測試覆蓋率: ${TOTAL_COVERAGE}%"
-            if (( $(echo "$TOTAL_COVERAGE >= ${{inputs.COVERAGE_THRESHOLD}}" | bc -l) )); then
+            if (( $(echo "$TOTAL_COVERAGE >= ${CI_VALUE_1}" | bc -l) )); then
               echo "✅ 通過覆蓋率門檻"
             else
               echo "❌ 未達到覆蓋率門檻"
@@ -145,9 +195,8 @@ jobs:
           else
             echo "⚠️ 找不到覆蓋率報告，跳過檢查"
           fi
-
       - name: 📤 Upload coverage reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: coverage-report

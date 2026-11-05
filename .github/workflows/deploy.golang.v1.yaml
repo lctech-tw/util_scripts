@@ -1,49 +1,62 @@
 name: deploy.golang.v1
-on:
+'on':
   workflow_call:
     inputs:
       K8S_PATH:
-        description: "k8s path for kustomize"
+        description: k8s path for kustomize
         required: false
-        default: ".github/k8s"
+        default: .github/k8s
         type: string
       GCP_PROJECT:
-        description: "gcp project"
+        description: gcp project
         required: true
         type: string
       GCP_GKE_NAME:
-        description: "gcp gke name"
+        description: gcp gke name
         required: true
         type: string
       GCP_GKE_ZONE:
-        description: "gcp gke zone"
+        description: gcp gke zone
         required: true
         type: string
       ZMODE:
-        description: "mode"
+        description: mode
         required: false
         type: string
         default: dev
+    secrets:
+      GCP_SA_KEY_GITHUB_CI:
+        required: true
+permissions:
+  contents: read
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
       - name: ⚙️ Initialize Google Cloud SDK kubectl
-        uses: google-github-actions/get-gke-credentials@v2
+        uses: google-github-actions/get-gke-credentials@64bc7249bbcf78056bb92f14d3cedc2da193946c
         with:
           cluster_name: ${{inputs.GCP_GKE_NAME}}
           location: ${{inputs.GCP_GKE_ZONE}}
           project_id: ${{inputs.GCP_PROJECT}}
       - name: ⚓️ Deploy k8s
+        env:
+          CI_VALUE_1: ${{inputs.GCP_PROJECT}}
+          CI_VALUE_2: ${{inputs.GCP_GKE_NAME}}
+          CI_VALUE_3: ${{inputs.ZMODE}}
+          CI_VALUE_4: ${{github.run_number}}
+          CI_VALUE_5: ${{inputs.K8S_PATH}}
         run: |
-          echo "@ deploy server! ${{inputs.GCP_PROJECT}} -> ${{inputs.GCP_GKE_NAME}} -> ${{inputs.ZMODE}}"
+          echo "@ deploy server! ${CI_VALUE_1} -> ${CI_VALUE_2} -> ${CI_VALUE_3}"
           sudo chmod -R 777 ./.github/
-          yq e '.images.[].newTag=''"'"${{inputs.ZMODE}}-${{github.run_number}}"'"' -i ${{inputs.K8S_PATH}}/overlays/${{inputs.ZMODE}}/kustomization.yaml
-          yq e .spec.http[].headers.response.add.running-version='"'"${{inputs.ZMODE}}-${{github.run_number}}"'"' -i ${{inputs.K8S_PATH}}/base/vs.yaml
-          kubectl apply -f ${{inputs.K8S_PATH}}/setting/
-          kubectl apply -k ${{inputs.K8S_PATH}}/overlays/${{inputs.ZMODE}}
+          yq e '.images.[].newTag=''"'"${CI_VALUE_3}-${CI_VALUE_4}"'"' -i ${CI_VALUE_5}/overlays/${CI_VALUE_3}/kustomization.yaml
+          yq e .spec.http[].headers.response.add.running-version='"'"${CI_VALUE_3}-${CI_VALUE_4}"'"' -i ${CI_VALUE_5}/base/vs.yaml
+          kubectl apply -f ${CI_VALUE_5}/setting/
+          kubectl apply -k ${CI_VALUE_5}/overlays/${CI_VALUE_3}

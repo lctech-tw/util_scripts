@@ -1,67 +1,114 @@
 name: deploy.gcs.node.v1
-
-on:
+'on':
   workflow_call:
     inputs:
       APP_NAME:
-        description: "App name"
+        description: App name
         required: true
         type: string
       GCS_BUCKET:
-        description: "GCS bucket name"
+        description: GCS bucket name
         required: true
         type: string
       GCP_PROJECT:
-        description: "GCP project"
+        description: GCP project
         required: true
         type: string
       ZMODE:
-        description: "Mode name [dev, prod, ...]"
+        description: Mode name [dev, prod, ...]
         required: false
         type: string
         default: dev
       NODE_BUILD_PATH:
-        description: "Build main.go path"
+        description: Build main.go path
         required: false
         type: string
-        default: "./cmd/server"
+        default: ./cmd/server
       NODE_ENV_FILE_PATH:
-        description: "Nodejs env config file path"
+        description: Nodejs env config file path
         required: false
         type: string
-        default: ".env"
+        default: .env
       NODE_RUN_SCRIPT:
-        description: "Nodejs run script"
+        description: Nodejs run script
         required: false
         type: string
-        default: "build"
+        default: build
+      FROZEN_LOCKFILE:
+        description: Add pnpm lockfile strictness; false preserves the existing installation behavior
+        required: false
+        type: boolean
+        default: false
+      INSTALL_SCRIPTS:
+        description: Allow dependency lifecycle scripts; disable after verifying project compatibility
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      GCP_SA_KEY_GITHUB_CI:
+        required: true
+      GH_APP_CREDENTIALS_TOKEN:
+        required: false
+      GH_APP_PRIVATE_KEY:
+        required: false
+permissions:
+  contents: read
+  packages: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: ⚙️ Obtain GitHub App Installation Access Token
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: GitHub App authentication
         id: githubAppAuth
+        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
+        with:
+          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
+          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
+          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
+          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
+          permission_contents: read
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - name: ⚙️ Set up Nodejs
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: ⚙️ Build Nodejs dependencies
+        env: &id001
+          CI_VALUE_1: ${{ inputs.NODE_ENV_FILE_PATH }}
+          CI_VALUE_2: ${{ inputs.NODE_RUN_SCRIPT }}
+          STRICT_LOCKFILE: ${{ inputs.FROZEN_LOCKFILE }}
+          INSTALL_SCRIPTS: ${{ inputs.INSTALL_SCRIPTS }}
         run: |
-          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{ secrets.GH_APP_CREDENTIALS_TOKEN }})
-          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
-      - name: ⚙️ Setting GitHub Auth
-        run: git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
-        env:
-          GITHUB_TOKEN: ${{ steps.githubAppAuth.outputs.token }}
+          install_flags=()
+          if [[ "$INSTALL_SCRIPTS" == false ]]; then install_flags+=(--ignore-scripts); fi
+          pnpm_flags=("${install_flags[@]}")
+          if [[ "$STRICT_LOCKFILE" == true ]]; then pnpm_flags+=(--frozen-lockfile); fi
+          pnpm install --frozen-lockfile "${pnpm_flags[@]}"
+          if [[ "$(realpath -- "$CI_VALUE_1")" != "$(realpath -- .env)" ]]; then cp -- "$CI_VALUE_1" .env; fi
+      - name: Clear private dependency credentials
+        if: always()
+        uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
+      - name: ⚙️ Build Nodejs
+        env: *id001
+        run: |
+          pnpm run "$CI_VALUE_2"
       - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY_GITHUB_CI }}
-      - name: ⚙️ Set up Nodejs
-        uses: actions/setup-node@v7
+      - name: Deploy GCS output
+        uses: lctech-tw/util_actions/.github/actions/deploy-gcs@main
         with:
-          node-version-file: ".nvmrc"
-          cache: "pnpm"
-      - name: ⚙️ Build Nodejs
-        run: pnpm ci && rm -rf ~/.netrc .env && cp ${{ inputs.NODE_ENV_FILE_PATH }} .env && pnpm run ${{ inputs.NODE_RUN_SCRIPT }}
-      - name: Deploy to GCS
-        run: |
-          echo "Deploying to GCS..."
-          gsutil -m rsync -r . gs://${{ inputs.GCS_BUCKET }}/${{ inputs.APP_NAME }}/${{ inputs.ZMODE }}
-          echo "Deployment to GCS completed."
+          build_path: ${{ inputs.NODE_BUILD_PATH }}
+          bucket: ${{ inputs.GCS_BUCKET }}
+          app_name: ${{ inputs.APP_NAME }}
+          zmode: ${{ inputs.ZMODE }}
+    timeout-minutes: 30
