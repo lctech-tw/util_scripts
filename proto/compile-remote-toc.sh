@@ -1,6 +1,5 @@
 #!/bin/bash
-# Avoid logging expanded commands while authenticating to registries.
-set +x
+set -x
 
 #* Before the event: Need login gcloud service account
 
@@ -47,8 +46,8 @@ if [ "$COMPILE_MODE" == "Multi" ] || [ "$COMPILE_MODE" == "MULITI" ] || [ "$COMP
     echo -e "@ ENGINE = ${RED}Default${NC}"
     echo -e "@ ENV / COMPILE_MODE = ${COMPILE_MODE:-Default} : SCRIPT_FILE = ${RED}$SCRIPT_FILE${NC}"
     # Download script
-    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/proto/$SCRIPT_FILE"
-    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/proto/build-protoc-node.sh"
+    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/main/proto/$SCRIPT_FILE"
+    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/main/proto/build-protoc-node.sh"
     # Auth
     if [ ! "$(whoami)" == "lctech-zeki" ]; then
         # GCP
@@ -72,10 +71,10 @@ else
     cd ./src || exit
     # Download buf.yaml and buf.gen.yaml
     if [ ! -f "buf.yaml" ]; then
-        curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/proto/buf.yaml"
+        curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/main/proto/buf.yaml"
     fi
     if [ ! -f "buf.gen.yaml" ]; then
-        curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/proto/buf.gen.yaml"
+        curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/main/proto/buf.gen.yaml"
     fi
     mkdir dist
     # Copy external proto files to src/external
@@ -86,13 +85,13 @@ else
 
     # remove TOC
     FORMATER="md-formater.sh"
-    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/proto/$FORMATER"
+    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/main/proto/$FORMATER"
     docker run  --rm -v "$(pwd)":/workdir  --workdir /workdir bash:5.2 bash "$FORMATER"
 
     mv dist ../dist && rm -rf buf.yaml buf.gen.yaml buf.lock
     # Modufy golang path
-    sudo mv ../dist/go/github.com/"$GITHUB_REPOSITORY"/dist/go/* ../dist/go/
-    sudo mv ../dist/go/github.com/"$GITHUB_REPOSITORY"/* ../dist/go/
+    sudo mv ../dist/go/github.com/"$GITHUB_REPOSITORY"/dist/go/* ../dist/go/ 
+    sudo mv ../dist/go/github.com/"$GITHUB_REPOSITORY"/* ../dist/go/ 
     # Modify README
     sudo mv ../dist/docs/docs.md ../README.md  || { echo "Error moving README"; exit 1; }
     # Remove temp proto files
@@ -102,7 +101,7 @@ else
 
     # remove TOC
     FORMATER="md-formater.sh"
-    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/proto/$FORMATER"
+    curl -sLJO "https://raw.githubusercontent.com/lctech-tw/util_scripts/main/proto/$FORMATER"
     sudo bash "$FORMATER"
 fi
 

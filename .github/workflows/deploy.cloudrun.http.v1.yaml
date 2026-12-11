@@ -1,107 +1,103 @@
 name: deploy.cloudrun.http.v1
-'on':
+on:
   workflow_call:
     inputs:
       ZMODE:
-        description: Mode
+        description: "Mode"
         required: false
         type: string
         default: dev
       APP_DOCKER_REPOSITORIES:
-        description: Docker repositories name
+        description: "Docker repositories name"
         required: true
         type: string
       APP_NAME:
-        description: App name
+        description: "App name"
         required: true
         type: string
       GCP_PROJECT:
-        description: GCP project
+        description: "GCP project"
         required: true
         type: string
       GCP_CLOUD_RUN_NAME:
-        description: GCP cloudrun name
+        description: "GCP cloudrun name"
         required: true
         type: string
       GCP_CLOUD_RUN_REGION:
-        description: GCP cloudrun zone
+        description: "GCP cloudrun zone"
         required: true
         type: string
       GCP_CLOUD_RUN_PORT:
         required: false
         type: string
-        default: '8080'
+        default: "8080"
       GCP_CLOUD_RUN_VPC:
         required: false
         type: string
       GCP_CLOUD_RUN_CPU:
         required: false
         type: string
-        default: '1'
+        default: "1"
       GCP_CLOUD_RUN_MEM:
         required: false
         type: string
-        default: 1Gi
+        default: "1Gi"
       GCP_CLOUD_RUN_CONFIG_FILE_PATH:
         required: false
         type: string
-        default: ''
+        default: ""
       GCP_CLOUD_RUN_SIZE_MIN:
         required: false
         type: string
-        default: '0'
+        default: "0"
       GCP_CLOUD_RUN_SIZE_MAX:
         required: false
         type: string
-        default: '3'
+        default: "3"
       GCP_CLOUD_RUN_INGRESS_TYPE:
         required: false
         type: string
-        default: internal-and-cloud-load-balancing
+        default: "internal-and-cloud-load-balancing"
       GCP_CLOUD_RUN_SERVICE_ACCOUNT:
         required: false
         type: string
-      IMAGE_DIGEST:
-        description: Optional immutable image digest; overrides the commit tag
-        required: false
-        type: string
-        default: ''
-    secrets:
-      GCP_SA_KEY_GITHUB_CI:
-        required: true
-permissions:
-  contents: read
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v7
       - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
-      - name: Deploy Cloud Run HTTP service
-        uses: lctech-tw/util_actions/.github/actions/deploy-cloudrun@main
-        with:
-          service_name: ${{ inputs.GCP_CLOUD_RUN_NAME }}
-          project: ${{ inputs.GCP_PROJECT }}
-          region: ${{ inputs.GCP_CLOUD_RUN_REGION }}
-          image_repository: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-          app_name: ${{ inputs.APP_NAME }}
-          image_digest: ${{ inputs.IMAGE_DIGEST }}
-          cpu: ${{ inputs.GCP_CLOUD_RUN_CPU }}
-          memory: ${{ inputs.GCP_CLOUD_RUN_MEM }}
-          port: ${{ inputs.GCP_CLOUD_RUN_PORT }}
-          min_instances: ${{ inputs.GCP_CLOUD_RUN_SIZE_MIN }}
-          max_instances: ${{ inputs.GCP_CLOUD_RUN_SIZE_MAX }}
-          ingress: ${{ inputs.GCP_CLOUD_RUN_INGRESS_TYPE }}
-          vpc_connector: ${{ inputs.GCP_CLOUD_RUN_VPC }}
-          config_file_path: ${{ inputs.GCP_CLOUD_RUN_CONFIG_FILE_PATH }}
-          zmode: ${{ inputs.ZMODE }}
-          service_account: ${{ inputs.GCP_CLOUD_RUN_SERVICE_ACCOUNT }}
-    timeout-minutes: 30
-    concurrency:
-      group: cloudrun-${{ inputs.GCP_PROJECT }}-${{ inputs.GCP_CLOUD_RUN_REGION }}-${{ inputs.GCP_CLOUD_RUN_NAME }}-http
-      cancel-in-progress: false
+      - name: 🌤️ Deploy
+        run: |
+          echo "@ deploy : ${{inputs.GCP_PROJECT}} -> ${{inputs.GCP_CLOUD_RUN_NAME}} -> ${{inputs.ZMODE}}"
+          VARS_VPC=""
+          VARS_CONFIG_FILE=""
+
+          # Setting VPC Connector
+          if [ "${{inputs.GCP_CLOUD_RUN_VPC}}" != "" ]; then
+            VARS_VPC="--vpc-connector ${{inputs.GCP_CLOUD_RUN_VPC}}"
+          fi
+          
+          # Setting Env Vars File
+          if [ "${{inputs.GCP_CLOUD_RUN_CONFIG_FILE_PATH}}" != "" ];then
+            VARS_CONFIG_FILE="--env-vars-file ${{inputs.GCP_CLOUD_RUN_CONFIG_FILE_PATH}}/${{inputs.ZMODE}}.yaml"
+          fi
+
+          gcloud run deploy ${{inputs.GCP_CLOUD_RUN_NAME}}-http \
+            --allow-unauthenticated \
+            --project ${{inputs.GCP_PROJECT}}  \
+            --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
+            --image "${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-${{github.run_number}}" \
+            --cpu "${{inputs.GCP_CLOUD_RUN_CPU}}" \
+            --memory "${{inputs.GCP_CLOUD_RUN_MEM}}" \
+            --port "${{inputs.GCP_CLOUD_RUN_PORT}}" \
+            $VARS_VPC \
+            $VARS_CONFIG_FILE \
+            --min-instances "${{inputs.GCP_CLOUD_RUN_SIZE_MIN}}" \
+            --max-instances "${{inputs.GCP_CLOUD_RUN_SIZE_MAX}}" \
+            --ingress "${{inputs.GCP_CLOUD_RUN_INGRESS_TYPE}}" \
+            $([[ -n "${{inputs.GCP_CLOUD_RUN_SERVICE_ACCOUNT}}" ]] && echo "--service-account ${{inputs.GCP_CLOUD_RUN_SERVICE_ACCOUNT}}")
+

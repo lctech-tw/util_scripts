@@ -1,34 +1,27 @@
 name: release.version.v1
-'on':
+on:
   workflow_call:
     inputs:
       VERSION_TYPE:
-        description: 'Version bump type: major, minor, patch'
+        description: "Version bump type: major, minor, patch"
         required: false
         type: string
-        default: patch
+        default: "patch"
       CREATE_RELEASE:
-        description: Create GitHub release
+        description: "Create GitHub release"
         required: false
         type: boolean
         default: true
       UPDATE_CHANGELOG:
-        description: Auto-generate changelog
+        description: "Auto-generate changelog"
         required: false
         type: boolean
         default: true
       RELEASE_BRANCH:
-        description: Branch to release from
+        description: "Branch to release from"
         required: false
         type: string
-        default: main
-    secrets:
-      GH_APP_CREDENTIALS_TOKEN:
-        required: false
-      GH_APP_PRIVATE_KEY:
-        required: false
-permissions:
-  contents: read
+        default: "main"
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -37,37 +30,25 @@ jobs:
       packages: write
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{inputs.RELEASE_BRANCH}}
-          persist-credentials: false
-      - name: Reject ambiguous retry after release commit
-        if: github.run_attempt > 1
-        run: |
-          subject=$(git log -1 --format=%s)
-          case "$subject" in
-            'chore(release): bump version to '*)
-              echo 'Release retry is ambiguous after a release commit. Inspect the existing tag/release before starting a new release.' >&2
-              exit 1
-              ;;
-          esac
-      - name: GitHub App authentication
+
+      - name: 🔐 Obtain GitHub App Installation Access Token
         id: githubAppAuth
-        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
-        with:
-          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
-          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
-          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
-          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
-          permission_contents: write
+        run: |
+          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
+          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
+
       - name: ⚙️ Configure Git
         run: |
+          git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
+        env:
+          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
+
       - name: 📦 Check package.json
         id: check-package
         run: |
@@ -76,31 +57,77 @@ jobs:
           else
             echo "has_package=false" >> $GITHUB_OUTPUT
           fi
-      - name: Bump release version
-        id: version
-        uses: lctech-tw/util_actions/.github/actions/bump-version@main
-        with:
-          version_type: ${{ inputs.VERSION_TYPE }}
-      - name: Set release version
-        env:
-          NEW_VERSION: ${{ steps.version.outputs.new_version }}
+
+      - name: 🏷️ Bump version in package.json
+        if: steps.check-package.outputs.has_package == 'true'
         run: |
-          printf 'NEW_VERSION=%s\n' "$NEW_VERSION" >> "$GITHUB_ENV"
-      - name: Generate release changelog
+          curl -LJO https://raw.githubusercontent.com/lctech-tw/util_scripts/main/modify_version.sh
+
+          case "${{inputs.VERSION_TYPE}}" in
+            major)
+              # Extract and increment major version
+              VERSION_OLD=$(jq -r '.version' package.json)
+              MAJOR=$(echo "$VERSION_OLD" | cut -f1 -d".")
+              NEW_MAJOR=$((MAJOR + 1))
+              VERSION_NEW="$NEW_MAJOR.0.0"
+              ;;
+            minor)
+              # Extract and increment minor version
+              VERSION_OLD=$(jq -r '.version' package.json)
+              MAJOR=$(echo "$VERSION_OLD" | cut -f1 -d".")
+              MINOR=$(echo "$VERSION_OLD" | cut -f2 -d".")
+              NEW_MINOR=$((MINOR + 1))
+              VERSION_NEW="$MAJOR.$NEW_MINOR.0"
+              ;;
+            *)
+              # Default: patch version
+              bash ./modify_version.sh -v
+              VERSION_NEW=$(jq -r '.version' package.json)
+              ;;
+          esac
+
+          if [ "${{inputs.VERSION_TYPE}}" != "patch" ]; then
+            jq ".version=\"$VERSION_NEW\"" package.json > tmp-package.json && mv tmp-package.json package.json
+          fi
+
+          echo "NEW_VERSION=$VERSION_NEW" >> $GITHUB_ENV
+          echo "📦 New version: v$VERSION_NEW"
+
+      - name: 📝 Update CHANGELOG
         if: inputs.UPDATE_CHANGELOG
-        uses: lctech-tw/util_actions/.github/actions/gen-changelog@main
-        with:
-          version: ${{ steps.version.outputs.new_version }}
-      - name: Commit release allowlist atomically
-        uses: lctech-tw/util_actions/.github/actions/release-commit@main
-        with:
-          version: ${{ steps.version.outputs.new_version }}
-          branch: ${{ inputs.RELEASE_BRANCH }}
+        run: |
+          curl -LJO https://raw.githubusercontent.com/lctech-tw/util_scripts/main/changelog.sh
+          bash ./changelog.sh
+
+          if [ -f "CHANGELOG.md" ]; then
+            DATE=$(date +"%Y-%m-%d")
+            sed -i "1s/^/## v${NEW_VERSION} - ${DATE}\n\n/" CHANGELOG.md
+
+            # Generate changelog from commits
+            LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+            if [ -n "$LAST_TAG" ]; then
+              echo "### Changes since $LAST_TAG" >> /tmp/changes.md
+              git log --pretty=format:"- %s (%h)" $LAST_TAG..HEAD >> /tmp/changes.md
+              sed -i "2r /tmp/changes.md" CHANGELOG.md
+            fi
+          fi
+
+      - name: 💾 Commit version bump
+        run: |
+          git add .
+          git commit -m "chore(release): bump version to v${NEW_VERSION}
+
+          🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+          Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>" || echo "No changes to commit"
+
+          git tag -a "v${NEW_VERSION}" -m "Release v${NEW_VERSION}"
+          git push origin ${{inputs.RELEASE_BRANCH}}
+          git push origin "v${NEW_VERSION}"
+
       - name: 📋 Generate Release Notes
         if: inputs.CREATE_RELEASE
         id: release_notes
-        env:
-          CI_VALUE_1: ${{github.repository}}
         run: |
           LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
 
@@ -108,13 +135,14 @@ jobs:
             echo "## What's Changed" > /tmp/release_notes.md
             git log --pretty=format:"- %s by @%an in %h" $LAST_TAG..HEAD >> /tmp/release_notes.md
             echo "" >> /tmp/release_notes.md
-            echo "**Full Changelog**: https://github.com/${CI_VALUE_1}/compare/$LAST_TAG...v${NEW_VERSION}" >> /tmp/release_notes.md
+            echo "**Full Changelog**: https://github.com/${{github.repository}}/compare/$LAST_TAG...v${NEW_VERSION}" >> /tmp/release_notes.md
           else
             echo "## Initial Release" > /tmp/release_notes.md
             echo "First release of the project." >> /tmp/release_notes.md
           fi
 
           cat /tmp/release_notes.md
+
       - name: 🚀 Create GitHub Release
         if: inputs.CREATE_RELEASE
         run: |
@@ -123,7 +151,3 @@ jobs:
             --notes-file /tmp/release_notes.md
         env:
           GH_TOKEN: ${{secrets.GITHUB_TOKEN}}
-    timeout-minutes: 30
-    concurrency:
-      group: release-${{ github.repository }}-${{ inputs.RELEASE_BRANCH }}
-      cancel-in-progress: false

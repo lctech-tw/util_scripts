@@ -1,130 +1,91 @@
 name: deploy.firebase.v1
-'on':
+on:
   workflow_call:
     inputs:
       FIREBASE_PROJECT:
-        description: Firebase project ID
+        description: "Firebase project ID"
         required: true
         type: string
       ZMODE:
-        description: Mode name [dev, prod, ...]
+        description: "Mode name [dev, prod, ...]"
         required: false
         type: string
         default: dev
       FIREBASE_HOSTING_CHANNEL:
-        description: Firebase Hosting channel (e.g., live, preview)
+        description: "Firebase Hosting channel (e.g., live, preview)"
         required: false
         type: string
-        default: live
+        default: "live"
       BUILD_SCRIPT:
-        description: NPM script to build the project
+        description: "NPM script to build the project"
         required: false
         type: string
-        default: build
+        default: "build"
       BUILD_OUTPUT_DIR:
-        description: Build output directory
+        description: "Build output directory"
         required: false
         type: string
-        default: dist
+        default: "dist"
       USE_PNPM:
-        description: Use pnpm instead of npm
+        description: "Use pnpm instead of npm"
         required: false
         type: boolean
         default: true
-      FROZEN_LOCKFILE:
-        description: Add pnpm lockfile strictness; false preserves the existing installation behavior
-        required: false
-        type: boolean
-        default: false
-      INSTALL_SCRIPTS:
-        description: Allow dependency lifecycle scripts; disable after verifying project compatibility
-        required: false
-        type: boolean
-        default: true
-    secrets:
-      FIREBASE_SERVICE_ACCOUNT:
-        required: false
-      GH_APP_CREDENTIALS_TOKEN:
-        required: false
-      GH_APP_PRIVATE_KEY:
-        required: false
-      GH_PACKAGES_TOKEN:
-        required: false
-permissions:
-  contents: read
-  packages: read
-  checks: write
-  pull-requests: write
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: GitHub App authentication
+        uses: actions/checkout@v7
+
+      - name: 🔐 Obtain GitHub App Installation Access Token
         id: githubAppAuth
-        uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
-        with:
-          gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
-          client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
-          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-          repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
-          extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
-          permission_contents: read
-      - name: Authenticate private package registry
-        uses: lctech-tw/util_actions/.github/actions/auth-npm@main
-        with:
-          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-          extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-          org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
+        run: |
+          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
+          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
+
+      - name: 🔧 Configure GitHub authentication
+        run: |
+          git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
+          rm -rf .npmrc
+          echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc
+          echo "@lctech-tw:registry=https://npm.pkg.github.com/" >> .npmrc
+        env:
+          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
+
       - name: ⚙️ Set up Pnpm
         if: inputs.USE_PNPM
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        uses: pnpm/action-setup@v6
         with:
           version: latest
+
       - name: ⚙️ Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version-file: ".nvmrc"
           cache: ${{ inputs.USE_PNPM && 'pnpm' || 'npm' }}
+
       - name: 📦 Install dependencies
-        env:
-          CI_VALUE_1: ${{inputs.USE_PNPM}}
-          STRICT_LOCKFILE: ${{ inputs.FROZEN_LOCKFILE }}
-          INSTALL_SCRIPTS: ${{ inputs.INSTALL_SCRIPTS }}
         run: |
-          install_flags=()
-          if [[ "$INSTALL_SCRIPTS" == false ]]; then install_flags+=(--ignore-scripts); fi
-          pnpm_flags=("${install_flags[@]}")
-          if [[ "$STRICT_LOCKFILE" == true ]]; then pnpm_flags+=(--frozen-lockfile); fi
-          if [ "${CI_VALUE_1}" == "true" ]; then
-            pnpm install --frozen-lockfile "${pnpm_flags[@]}"
+          if [ "${{inputs.USE_PNPM}}" == "true" ]; then
+            pnpm install --frozen-lockfile
           else
-            npm ci "${install_flags[@]}"
+            npm ci
           fi
-      - name: Clear private dependency credentials
-        if: always()
-        uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
+
       - name: 🔨 Build project
-        env:
-          CI_VALUE_1: ${{inputs.ZMODE}}
-          CI_VALUE_2: ${{inputs.USE_PNPM}}
-          CI_VALUE_3: ${{inputs.BUILD_SCRIPT}}
         run: |
-          if [ -f ".env.${CI_VALUE_1}" ]; then
-            cp .env.${CI_VALUE_1} .env
+          if [ -f ".env.${{inputs.ZMODE}}" ]; then
+            cp .env.${{inputs.ZMODE}} .env
           fi
-          if [ "${CI_VALUE_2}" == "true" ]; then
-            pnpm run ${CI_VALUE_3}
+          if [ "${{inputs.USE_PNPM}}" == "true" ]; then
+            pnpm run ${{inputs.BUILD_SCRIPT}}
           else
-            npm run ${CI_VALUE_3}
+            npm run ${{inputs.BUILD_SCRIPT}}
           fi
+
       - name: 🔥 Deploy to Firebase Hosting
-        uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a
+        uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

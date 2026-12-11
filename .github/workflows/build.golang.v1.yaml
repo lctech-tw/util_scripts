@@ -1,316 +1,119 @@
 name: build.golang.v1
-'on':
+on:
   workflow_call:
     inputs:
       APP_NAME:
-        description: Application name
+        description: "Application name"
         required: true
         type: string
       APP_DOCKER_REPOSITORIES:
-        description: Docker repository URL
+        description: "Docker repository URL"
         required: true
         type: string
       GCP_PROJECT:
-        description: Google Cloud Platform project ID
+        description: "Google Cloud Platform project ID"
         required: true
         type: string
       ZMODE:
-        description: Mode name [dev, prod, ...]
+        description: "Mode name [dev, prod, ...]"
         required: false
         type: string
         default: dev
       GO_VERSION:
-        description: Go version to use
+        description: "Go version to use"
         required: false
         type: string
-        default: '1.23'
+        default: "1.23"
       GO_BUILD_PATH:
-        description: Path to the Go main package
+        description: "Path to the Go main package"
         required: false
         type: string
-        default: ./cmd/server
+        default: "./cmd/server"
       SERVER_NAME:
-        description: Server binary name in dockerfile
+        description: "Server binary name in dockerfile"
         required: false
         type: string
-        default: server
+        default: "server"
       DOCKERFILE_PATH:
-        description: Path to Dockerfile
+        description: "Path to Dockerfile"
         required: false
         type: string
-        default: .github/docker/Dockerfile
-      DIAGNOSTICS:
-        description: Emit safe stage, duration and exit-code diagnostics; no raw subprocess output
-        required: false
-        type: boolean
-        default: false
-      PUBLISH_RECEIPT:
-        description: Save a small non-secret publication journal artifact for one day
-        required: false
-        type: boolean
-        default: true
-    secrets:
-      GCP_SA_KEY_GITHUB_CI:
-        required: true
-      GH_APP_CREDENTIALS_TOKEN:
-        required: false
-      GH_APP_PRIVATE_KEY:
-        required: false
-    outputs:
-      image_digest:
-        description: Published immutable image digest
-        value: ${{ jobs.publish.outputs.image_digest }}
-      receipt_artifact_id:
-        description: Publication journal artifact ID; empty when disabled or unavailable
-        value: ${{ jobs.publish.outputs.receipt_artifact_id }}
-      receipt_sha256:
-        description: Publication journal directory archive SHA-256; empty when disabled or unavailable
-        value: ${{ jobs.publish.outputs.receipt_sha256 }}
-      image_artifact_id:
-        description: Current-run verified OCI directory artifact ID; one-day retention
-        value: ${{ jobs.package.outputs.artifact_id }}
-      image_artifact_sha256:
-        description: SHA-256 of the OCI directory artifact payload.tar, distinct from image digest
-        value: ${{ jobs.package.outputs.archive_sha256 }}
-permissions:
-  contents: read
+        default: ".github/docker/Dockerfile"
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    outputs:
-      artifact_id: ${{ steps.binary.outputs.artifact_id }}
-      binary_sha256: ${{ steps.binary.outputs.sha256 }}
     permissions:
       contents: read
+      packages: write
     steps:
-    - name: 📥 Checkout code
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-        fetch-depth: 1
-    - name: GitHub App authentication
-      id: githubAppAuth
-      uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
-      with:
-        gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
-        client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
-        private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-        org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-        extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-        repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
-        extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
-        permission_contents: read
-    - name: 🐹 Setup Golang
-      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-      with:
-        go-version-file: ./go.mod
-        cache: true
-    - name: 🔨 Build Go application dependencies
-      env:
-        GO_BUILD_PATH: ${{ inputs.GO_BUILD_PATH }}
-        SERVER_NAME: ${{ inputs.SERVER_NAME }}
-      run: '[[ "$SERVER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo ''Invalid binary name'' >&2; exit 1;
-        }
+      - name: 📥 Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
 
-        cd -- "$GO_BUILD_PATH"
+      - name: 🔐 Obtain GitHub App Installation Access Token
+        id: githubAppAuth
+        run: |
+          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
+          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
 
-        go mod download
+      - name: 🔧 Configure GitHub authentication
+        run: git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
+        env:
+          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
 
-        '
-    - name: Clear private dependency credentials
-      if: always()
-      uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
-    - name: Go multiarch
-      uses: lctech-tw/util_actions/.github/actions/go-multiarch@main
-      with:
-        architecture: amd64
-        build_path: ${{ inputs.GO_BUILD_PATH }}
-        binary_name: ${{ inputs.SERVER_NAME }}
-      id: compile
-    - name: Upload verified binary
-      id: binary
-      uses: lctech-tw/util_actions/.github/actions/binary-artifact@main
-      with:
-        mode: upload
-        build_path: ${{ steps.compile.outputs.directory_path }}
-        binary_name: ${{ inputs.SERVER_NAME }}
-  build-arm64:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    outputs:
-      artifact_id: ${{ steps.binary.outputs.artifact_id }}
-      binary_sha256: ${{ steps.binary.outputs.sha256 }}
-    permissions:
-      contents: read
-    steps:
-    - name: 📥 Checkout code
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-        fetch-depth: 1
-    - name: GitHub App authentication
-      id: githubAppAuth
-      uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
-      with:
-        gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
-        client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
-        private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-        org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-        extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-        repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
-        extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
-        permission_contents: read
-    - name: 🐹 Setup Golang
-      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-      with:
-        go-version-file: ./go.mod
-        cache: true
-    - name: 🔨 Build Go application dependencies
-      env:
-        GO_BUILD_PATH: ${{ inputs.GO_BUILD_PATH }}
-        SERVER_NAME: ${{ inputs.SERVER_NAME }}
-      run: '[[ "$SERVER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo ''Invalid binary name'' >&2; exit 1;
-        }
+      - name: ☁️ Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
 
-        cd -- "$GO_BUILD_PATH"
+      - name: 🐳 Configure Docker authentication
+        run: gcloud auth configure-docker $(echo ${{inputs.APP_DOCKER_REPOSITORIES}} | cut -d "/" -f 1) --quiet
 
-        go mod download
+      - name: 🐹 Setup Golang
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: "./go.mod"
+          cache: true
 
-        '
-    - name: Clear private dependency credentials
-      if: always()
-      uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
-    - name: Go multiarch
-      uses: lctech-tw/util_actions/.github/actions/go-multiarch@main
-      with:
-        architecture: arm64
-        build_path: ${{ inputs.GO_BUILD_PATH }}
-        binary_name: ${{ inputs.SERVER_NAME }}
-      id: compile
-    - name: Upload verified binary
-      id: binary
-      uses: lctech-tw/util_actions/.github/actions/binary-artifact@main
-      with:
-        mode: upload
-        build_path: ${{ steps.compile.outputs.directory_path }}
-        binary_name: ${{ inputs.SERVER_NAME }}
-  package:
-    needs:
-    - build
-    - build-arm64
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    outputs:
-      artifact_id: ${{ steps.image.outputs.artifact_id }}
-      archive_sha256: ${{ steps.image.outputs.sha256 }}
-    steps:
-    - name: Checkout exact source for container packaging
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        ref: ${{ github.sha }}
-        persist-credentials: false
-        fetch-depth: 1
-    - name: Binary artifact
-      uses: lctech-tw/util_actions/.github/actions/binary-artifact@main
-      with:
-        mode: download
-        build_path: .ci-binaries/amd64
-        binary_name: ${{ inputs.SERVER_NAME }}
-        artifact_id: ${{ needs.build.outputs.artifact_id }}
-        expected_sha256: ${{ needs.build.outputs.binary_sha256 }}
-    - name: Binary artifact
-      uses: lctech-tw/util_actions/.github/actions/binary-artifact@main
-      with:
-        mode: download
-        build_path: .ci-binaries/arm64
-        binary_name: ${{ inputs.SERVER_NAME }}
-        artifact_id: ${{ needs.build-arm64.outputs.artifact_id }}
-        expected_sha256: ${{ needs.build-arm64.outputs.binary_sha256 }}
-    - name: Generate UTC build timestamp
-      id: build_time
-      run: 'printf "value=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: 🔨 Build Go application
+        run: |
+          cd ${{inputs.GO_BUILD_PATH}}
+          go mod tidy && go build .
 
-        '
-    - name: Image package
-      uses: lctech-tw/util_actions/.github/actions/image-package@main
-      with:
-        dockerfile_path: ${{ inputs.DOCKERFILE_PATH }}
-        binary_directory: .ci-binaries
-        binary_build_path: ${{ inputs.GO_BUILD_PATH }}
-        binary_name: ${{ inputs.SERVER_NAME }}
-        build_args: 'SERVER_NAME=${{ inputs.SERVER_NAME }}
+      - name: 🏗️ Set up Docker QEMU
+        uses: docker/setup-qemu-action@v4
 
-          GITHUB_REF_NAME=${{ github.sha }}
+      - name: 🏗️ Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
-          BUILD_DATE=${{ steps.build_time.outputs.value }}
+      - name: 🏷️ Generate Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=${{github.sha}}
+            type=raw,value=${{inputs.ZMODE}}-latest
+            type=raw,value=${{inputs.ZMODE}}-${{github.run_number}}
+            type=ref,event=branch
+            type=ref,event=pr
 
-          '
-        diagnostics: ${{ inputs.DIAGNOSTICS }}
-    - name: Directory artifact
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: upload
-        source_path: .ci-image
-        name_prefix: image
-        max_bytes: '4294967296'
-      id: image
-  publish:
-    needs: package
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      image_digest: ${{ steps.docker.outputs.digest }}
-      receipt_artifact_id: ${{ steps.receipt.outputs.artifact_id }}
-      receipt_sha256: ${{ steps.receipt.outputs.sha256 }}
-    steps:
-    - name: Install archive transport before authentication
-      run: 'sudo apt-get update
-
-        sudo apt-get install --no-install-recommends -y skopeo
-
-        '
-    - name: Directory artifact
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: download
-        destination_path: .ci-image
-        artifact_id: ${{ needs.package.outputs.artifact_id }}
-        expected_sha256: ${{ needs.package.outputs.archive_sha256 }}
-        max_bytes: '4294967296'
-    - name: Auth gcp
-      uses: lctech-tw/util_actions/.github/actions/auth-gcp@main
-      with:
-        gcp_sa_key: ${{ secrets.GCP_SA_KEY_GITHUB_CI }}
-        docker_registry_host: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-    - name: Image publish
-      uses: lctech-tw/util_actions/.github/actions/image-publish@main
-      with:
-        app_name: ${{ inputs.APP_NAME }}
-        app_docker_repositories: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-        zmode: ${{ inputs.ZMODE }}
-        diagnostics: ${{ inputs.DIAGNOSTICS }}
-        receipt_path: ${{ inputs.PUBLISH_RECEIPT && '.ci-release/receipt.json' || '' }}
-      id: docker
-    - name: Preserve publication journal after success or failure
-      id: receipt
-      if: always() && inputs.PUBLISH_RECEIPT && hashFiles('.ci-release/receipt.json') != ''
-      continue-on-error: true
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: upload
-        source_path: .ci-release
-        max_files: '1'
-        max_bytes: '65536'
-        retention_days: '1'
-        name_prefix: publish-receipt
-    - name: Report publication journal upload failure
-      if: always() && steps.receipt.outcome == 'failure'
-      run: 'echo "::warning::Publication journal upload failed; registry publication status is independent. Preserve
-        the job diagnostics before retrying."
-
-        '
+      - name: 🐳 Build and push Docker image
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          cache-to: type=gha,mode=max
+          cache-from: type=gha
+          file: ${{inputs.DOCKERFILE_PATH}}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SERVER_NAME=${{inputs.SERVER_NAME}}
+            GITHUB_REF_NAME=${{github.sha}}
+            BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}

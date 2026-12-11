@@ -1,208 +1,126 @@
 name: build.python.v1
-'on':
+on:
   workflow_call:
     inputs:
       APP_NAME:
-        description: Application name
+        description: "Application name"
         required: true
         type: string
       APP_DOCKER_REPOSITORIES:
-        description: Docker repository URL
+        description: "Docker repository URL"
         required: true
         type: string
       GCP_PROJECT:
-        description: Google Cloud Platform project ID
+        description: "Google Cloud Platform project ID"
         required: true
         type: string
       ZMODE:
-        description: Mode name [dev, prod, ...]
+        description: "Mode name [dev, prod, ...]"
         required: false
         type: string
         default: dev
       PYTHON_VERSION:
-        description: Python version to use
+        description: "Python version to use"
         required: false
         type: string
-        default: '3.11'
+        default: "3.11"
       REQUIREMENTS_FILE:
-        description: Path to requirements file
+        description: "Path to requirements file"
         required: false
         type: string
-        default: requirements.txt
+        default: "requirements.txt"
       DOCKERFILE_PATH:
-        description: Path to Dockerfile
+        description: "Path to Dockerfile"
         required: false
         type: string
-        default: .github/docker/Dockerfile
-      REQUIRE_HASHES:
-        description: Require pip requirements hashes; optional for legacy compatibility
-        required: false
-        type: boolean
-        default: false
-      DIAGNOSTICS:
-        description: Emit safe stage, duration and exit-code diagnostics; no raw subprocess output
-        required: false
-        type: boolean
-        default: false
-      PUBLISH_RECEIPT:
-        description: Save a small non-secret publication journal artifact for one day
-        required: false
-        type: boolean
-        default: true
-    secrets:
-      GH_APP_CREDENTIALS_TOKEN:
-        required: false
-      GCP_SA_KEY_GITHUB_CI:
-        required: true
-      GH_APP_PRIVATE_KEY:
-        required: false
-    outputs:
-      image_digest:
-        description: Published immutable image digest
-        value: ${{ jobs.publish.outputs.image_digest }}
-      receipt_artifact_id:
-        description: Publication journal artifact ID; empty when disabled or unavailable
-        value: ${{ jobs.publish.outputs.receipt_artifact_id }}
-      receipt_sha256:
-        description: Publication journal directory archive SHA-256; empty when disabled or unavailable
-        value: ${{ jobs.publish.outputs.receipt_sha256 }}
-      image_artifact_id:
-        description: Current-run verified OCI directory artifact ID; one-day retention
-        value: ${{ jobs.package.outputs.artifact_id }}
-      image_artifact_sha256:
-        description: SHA-256 of the OCI directory artifact payload.tar, distinct from image digest
-        value: ${{ jobs.package.outputs.archive_sha256 }}
-permissions:
-  contents: read
+        default: ".github/docker/Dockerfile"
 jobs:
-  package:
+  build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read
+      packages: write
     steps:
-    - name: Checkout code
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-        fetch-depth: 1
-    - name: GitHub App authentication
-      id: githubAppAuth
-      uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
-      with:
-        gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
-        client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
-        private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-        org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-        extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-        repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
-        extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
-        permission_contents: read
-    - name: Setup Python
-      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-      with:
-        python-version: ${{ inputs.PYTHON_VERSION }}
-        cache: pip
-    - name: Install dependencies
-      env:
-        CI_VALUE_1: ${{ inputs.REQUIREMENTS_FILE }}
-        REQUIRE_HASHES: ${{ inputs.REQUIRE_HASHES }}
-      run: 'pip_flags=()
+      - name: 📥 Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
 
-        if [[ "$REQUIRE_HASHES" == true ]]; then pip_flags+=(--require-hashes); fi
+      - name: 🔐 Obtain GitHub App Installation Access Token
+        id: githubAppAuth
+        run: |
+          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
+          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
 
-        python -m pip install --upgrade pip
+      - name: 🔧 Configure GitHub authentication
+        run: git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
+        env:
+          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
 
-        pip install "${pip_flags[@]}" -r "$CI_VALUE_1"
+      - name: ☁️ Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
 
-        '
-    - name: Run linting and tests dependencies
-      run: "pip_flags=()\nif [[ \"$REQUIRE_HASHES\" == true ]]; then pip_flags+=(--require-hashes); fi\nif [ -f\
-        \ \"requirements-dev.txt\" ]; then\n  pip install \"${pip_flags[@]}\" -r requirements-dev.txt\nfi\n"
-      env:
-        REQUIRE_HASHES: ${{ inputs.REQUIRE_HASHES }}
-    - name: Clear private dependency credentials
-      if: always()
-      uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
-    - name: Run linting and tests
-      run: "if command -v flake8 &>/dev/null; then\n  flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics\n\
-        fi\nif command -v pytest &>/dev/null; then\n  pytest\nfi\n"
-    - name: Image package
-      uses: lctech-tw/util_actions/.github/actions/image-package@main
-      with:
-        dockerfile_path: ${{ inputs.DOCKERFILE_PATH }}
-        build_args: 'PYTHON_VERSION=${{ inputs.PYTHON_VERSION }}
+      - name: 🐳 Configure Docker authentication
+        run: gcloud auth configure-docker $(echo ${{inputs.APP_DOCKER_REPOSITORIES}} | cut -d "/" -f 1) --quiet
 
-          GITHUB_REF_NAME=${{ github.sha }}
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{inputs.PYTHON_VERSION}}
+          cache: 'pip'
 
-          '
-        diagnostics: ${{ inputs.DIAGNOSTICS }}
-    - name: Directory artifact
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: upload
-        source_path: .ci-image
-        name_prefix: image
-        max_bytes: '4294967296'
-      id: image
-    timeout-minutes: 60
-    outputs:
-      artifact_id: ${{ steps.image.outputs.artifact_id }}
-      archive_sha256: ${{ steps.image.outputs.sha256 }}
-  publish:
-    needs: package
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      image_digest: ${{ steps.docker.outputs.digest }}
-      receipt_artifact_id: ${{ steps.receipt.outputs.artifact_id }}
-      receipt_sha256: ${{ steps.receipt.outputs.sha256 }}
-    steps:
-    - name: Install archive transport before authentication
-      run: 'sudo apt-get update
+      - name: 📦 Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ${{inputs.REQUIREMENTS_FILE}}
 
-        sudo apt-get install --no-install-recommends -y skopeo
+      - name: 🧪 Run linting and tests
+        run: |
+          if [ -f "requirements-dev.txt" ]; then
+            pip install -r requirements-dev.txt
+          fi
+          if command -v flake8 &> /dev/null; then
+            flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+          fi
+          if command -v pytest &> /dev/null; then
+            pytest
+          fi
 
-        '
-    - name: Directory artifact
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: download
-        destination_path: .ci-image
-        artifact_id: ${{ needs.package.outputs.artifact_id }}
-        expected_sha256: ${{ needs.package.outputs.archive_sha256 }}
-        max_bytes: '4294967296'
-    - name: Authenticate to Google Cloud and Docker
-      uses: lctech-tw/util_actions/.github/actions/auth-gcp@main
-      with:
-        gcp_sa_key: ${{ secrets.GCP_SA_KEY_GITHUB_CI }}
-        docker_registry_host: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-    - name: Image publish
-      uses: lctech-tw/util_actions/.github/actions/image-publish@main
-      with:
-        app_name: ${{ inputs.APP_NAME }}
-        app_docker_repositories: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-        zmode: ${{ inputs.ZMODE }}
-        diagnostics: ${{ inputs.DIAGNOSTICS }}
-        receipt_path: ${{ inputs.PUBLISH_RECEIPT && '.ci-release/receipt.json' || '' }}
-      id: docker
-    - name: Preserve publication journal after success or failure
-      id: receipt
-      if: always() && inputs.PUBLISH_RECEIPT && hashFiles('.ci-release/receipt.json') != ''
-      continue-on-error: true
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: upload
-        source_path: .ci-release
-        max_files: '1'
-        max_bytes: '65536'
-        retention_days: '1'
-        name_prefix: publish-receipt
-    - name: Report publication journal upload failure
-      if: always() && steps.receipt.outcome == 'failure'
-      run: 'echo "::warning::Publication journal upload failed; registry publication status is independent. Preserve
-        the job diagnostics before retrying."
+      - name: 🏗️ Set up Docker QEMU
+        uses: docker/setup-qemu-action@v4
 
-        '
+      - name: 🏗️ Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: 🏷️ Generate Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=${{github.sha}}
+            type=raw,value=${{inputs.ZMODE}}-latest
+            type=raw,value=${{inputs.ZMODE}}-${{github.run_number}}
+            type=ref,event=branch
+            type=ref,event=pr
+
+      - name: 🐳 Build and push Docker image
+        uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          cache-to: type=gha,mode=max
+          cache-from: type=gha
+          file: ${{inputs.DOCKERFILE_PATH}}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            PYTHON_VERSION=${{inputs.PYTHON_VERSION}}
+            GITHUB_REF_NAME=${{github.sha}}
+            BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}

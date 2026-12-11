@@ -27,7 +27,7 @@ Description:
   此腳本用於根據各種條件和模式向 Slack 和 Google Chat 發送通知。
   最初改編自 Jenkins tesk3.sh 腳本。
 USAGE:
-  shell.sh [-acfgpqstux]
+  shell.sh [-acfgpqstux] 
   - REQUIRED:
     @ Mode (only one mode can be selected at a time) (一次只能選擇一種模式)
       - a , --ab      AB test mode
@@ -36,7 +36,7 @@ USAGE:
       - c , --check   Check mode
       - q , --quiet   Quiet mode (No notifications)
   - OPTIONAL:
-    @ Project
+    @ Project 
       - p , --project Setting project name (Specify the project name)
     @ Debug use
       - t , --test    Test mode (mock data for testing)
@@ -46,7 +46,7 @@ USAGE:
     @ Slack Post Setting
       - g , --group   Specify the Slack group to post to (e.g., -g=jvid)
             --tag     Tag users in the Slack message (e.g., --tag='<!channel> <!here> <@zeki>')
-    @ Arg
+    @ Arg  
       --aburl         $AB_LINK   = A/B test's link
       --abheader      $AB_HEADER = A/B test's header
 EXAMPLE:
@@ -231,7 +231,7 @@ setup_jenkins_env() {
 
 # 獲取作者名稱
 get_author_name() {
-  curl -sLJO https://raw.githubusercontent.com/lctech-tw/util_scripts/d038126c24cfec86aeb942379c3ab70a8ab989dc/nametable.sh
+  curl -sLJO https://raw.githubusercontent.com/lctech-tw/util_scripts/main/nametable.sh
   AUTHOR_NAME=$(bash ./nametable.sh "$GITHUB_ACTOR")
   echo "@ AUTHOR_NAME = $GITHUB_ACTOR -> $AUTHOR_NAME"
 }
@@ -281,7 +281,7 @@ send_notification() {
       curl -s -X POST -H 'Content-type: application/json' \
         --data '{"attachments":[{"color":"#36a64f","pretext":"[ '"$CI_SERVER_NAME"' ] :approved: \n '"$GITHUB_EVENT_NAME"' / '"$BRANCH_NAME"' / '"$GITHUB_WORKFLOW"' / '"$GITHUB_RUN_NUMBER"' / '"<@$AUTHOR_NAME>"' '" $TAG"' ","author_name":"'"$ICON $GITHUB_ACTOR"'","title":"'"✅  $GITHUB_REPOSITORY"'","title_link":"https://github.com/'"$GITHUB_REPOSITORY"'","text":"'"💬 ${GITMSG}"'"}'"$JSONURL"']}' \
         "$SLACK_URL"
-      # google chat
+      # google chat  
       echo " -- google chat -- "
       curl -X POST -H "Content-Type: application/json" --no-progress-meter -q \
         -d '{"cards": [{
@@ -300,7 +300,7 @@ send_notification() {
       curl -s -X POST -H 'Content-type: application/json' \
         --data '{"attachments":[{"color":"#EA0000","pretext":"[ '"$CI_SERVER_NAME"' ] :github-changes-requested: \n '"$GITHUB_EVENT_NAME"' / '"$BRANCH_NAME"' / '"$GITHUB_WORKFLOW"' / '"$GITHUB_RUN_NUMBER"' / '"<@$AUTHOR_NAME>"' / '"<@$ERROR_USER>"'  ","author_name":"'":rdrr_pa: $GITHUB_ACTOR"'","title":"'"⚠️  $GITHUB_REPOSITORY"'","title_link":"https://github.com/'"$GITHUB_REPOSITORY"'","text":"'"💬 $GITMSG"'"}]}' \
         "$SLACK_URL"
-      # google chat
+      # google chat  
       echo " -- google chat -- "
       curl -X POST -H "Content-Type: application/json" --no-progress-meter -q \
         -d '{"cards": [{
@@ -336,34 +336,34 @@ main() {
   if [[ "${1}" == '-h' || "${1}" == '--help' ]]; then
     show_help
   fi
-
+  
   # 處理參數
   parse_arguments "$@"
-
+  
   # 檢查模式數量
   check_mode_count
-
+  
   # 檢查是否為週末
   check_weekend
-
+  
   # 獲取通知 URLs
   get_notification_urls
-
+  
   # 獲取 Git 信息
   get_git_info
-
+  
   # 設置 Jenkins 環境(如果適用)
   setup_jenkins_env
-
+  
   # 獲取作者名稱
   get_author_name
-
+  
   # 設置 URL 和圖示
   setup_url_and_icon
-
+  
   # 顯示環境信息
   print_environment
-
+  
   # 發送通知
   send_notification
 }

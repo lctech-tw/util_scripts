@@ -1,30 +1,30 @@
 name: deploy.cloudrun.grpc.v1
-'on':
+on:
   workflow_call:
     inputs:
       ZMODE:
-        description: mode
+        description: "mode"
         required: false
         type: string
         default: dev
       APP_DOCKER_REPOSITORIES:
-        description: Docker repositories name
+        description: "Docker repositories name"
         required: true
         type: string
       APP_NAME:
-        description: App name
+        description: "App name"
         required: true
         type: string
       GCP_PROJECT:
-        description: GCP project
+        description: "GCP project"
         required: true
         type: string
       GCP_CLOUD_RUN_NAME:
-        description: GCP cloudrun name
+        description: "GCP cloudrun name"
         required: true
         type: string
       GCP_CLOUD_RUN_REGION:
-        description: GCP cloudrun zone
+        description: "GCP cloudrun zone"
         required: true
         type: string
       GCP_CLOUD_RUN_DEPLOY_GRPC_WEB:
@@ -42,65 +42,44 @@ name: deploy.cloudrun.grpc.v1
       GCP_CLOUD_RUN_CPU:
         required: false
         type: string
-        default: '1'
+        default: "1"
       GCP_CLOUD_RUN_MEM:
         required: false
         type: string
-        default: 1Gi
-    secrets:
-      GCP_SA_KEY_GITHUB_CI:
-        required: true
-permissions:
-  contents: read
+        default: "1Gi"
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v7
       - name: ⚙️ Authenticate to Google Cloud
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
       - name: Deploy
-        env:
-          CI_VALUE_1: ${{inputs.GCP_CLOUD_RUN_DEPLOY_GRPC_WEB}}
-          CI_VALUE_2: ${{inputs.GCP_CLOUD_RUN_NAME}}
-          CI_VALUE_3: ${{inputs.GCP_PROJECT}}
-          CI_VALUE_4: ${{inputs.GCP_CLOUD_RUN_REGION}}
-          CI_VALUE_5: ${{inputs.APP_DOCKER_REPOSITORIES}}
-          CI_VALUE_6: ${{inputs.APP_NAME}}
-          CI_VALUE_7: ${{inputs.ZMODE}}
-          CI_VALUE_8: ${{github.run_number}}
-          CI_VALUE_9: ${{inputs.GCP_CLOUD_RUN_CPU}}
-          CI_VALUE_10: ${{inputs.GCP_CLOUD_RUN_MEM}}
-          CI_VALUE_11: ${{inputs.GCP_CLOUD_RUN_PORT_GRPC_WEB}}
-          CI_VALUE_12: ${{inputs.GCP_CLOUD_RUN_VPC}}
-          CI_VALUE_13: ${{inputs.GCP_CLOUD_RUN_PORT_GRPC}}
         run: |
-          echo "Deploying gRPC service"
-          if [[ "$CI_VALUE_1" == true ]]; then
+          echo "@ deploy : $GCP_PROJECT -> $GCP_CLOUD_RUN_NAME -> $ZMODE"
+          if [ ${{inputs.GCP_CLOUD_RUN_DEPLOY_GRPC_WEB}} ];then
             echo "@ Deploy gRPC Web"
-            gcloud run deploy ${CI_VALUE_2}-grpc-web \
-              --project ${CI_VALUE_3}  \
-              --region ${CI_VALUE_4} \
-              --image "${CI_VALUE_5}/${CI_VALUE_6}:${CI_VALUE_7}-${CI_VALUE_8}" \
-              --cpu "${CI_VALUE_9}" \
-              --memory "${CI_VALUE_10}" \
-              --port "${CI_VALUE_11}" \
-              --vpc-connector "${CI_VALUE_12}" \
-              --env-vars-file "./.github/config/${CI_VALUE_7}.yaml" \
-              --ingress internal-and-cloud-load-balancing
+            gcloud run deploy ${{inputs.GCP_CLOUD_RUN_NAME}}-grpc-web \
+              --project ${{inputs.GCP_PROJECT}}  \
+              --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
+              --image "${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-${{github.run_number}} \            
+              --cpu "${{inputs.GCP_CLOUD_RUN_CPU}}" \
+              --memory "${{inputs.GCP_CLOUD_RUN_MEM}}" \
+              --port "${{inputs.GCP_CLOUD_RUN_PORT_GRPC_WEB}}" \
+              --vpc-connector "${{inputs.GCP_CLOUD_RUN_VPC}}" \
+              --env-vars-file ./.github/config/$ZMODE.yaml \
+              --ingress internal-and-cloud-load-balancing &
           fi
           echo "@ Deploy gRPC"
-          gcloud run deploy ${CI_VALUE_2}-grpc \
-            --project ${CI_VALUE_3}  \
-            --region ${CI_VALUE_4} \
-            --image "${CI_VALUE_5}/${CI_VALUE_6}:${CI_VALUE_7}-${CI_VALUE_8}" \
-            --cpu "${CI_VALUE_9}" \
-            --memory "${CI_VALUE_10}" \
-            --port "${CI_VALUE_13}" \
-            --vpc-connector "${CI_VALUE_12}" \
-            --env-vars-file "./.github/config/${CI_VALUE_7}.yaml" \
+          gcloud run deploy ${{inputs.GCP_CLOUD_RUN_NAME}}-grpc \
+            --project ${{inputs.GCP_PROJECT}}  \
+            --region ${{inputs.GCP_CLOUD_RUN_REGION}} \
+            --image "${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-${{github.run_number}} \            
+            --cpu "${{inputs.GCP_CLOUD_RUN_CPU}}" \
+            --memory "${{inputs.GCP_CLOUD_RUN_MEM}}" \
+            --port "${{inputs.GCP_CLOUD_RUN_PORT_GRPC}}" \
+            --vpc-connector "${{inputs.GCP_CLOUD_RUN_VPC}}" \
+            --env-vars-file ./.github/config/$ZMODE.yaml \
             --ingress internal-and-cloud-load-balancing

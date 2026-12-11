@@ -1,210 +1,80 @@
-name: build.node.v1
-'on':
+name: build.web.v1
+on:
   workflow_call:
     inputs:
       APP_NAME:
-        description: App name
+        description: "App name"
         required: true
         type: string
       APP_DOCKER_REPOSITORIES:
-        description: Docker repositories name
+        description: "Docker repositories name"
         required: true
         type: string
       GCP_PROJECT:
-        description: GCP project
+        description: "GCP project"
         required: true
         type: string
       ZMODE:
-        description: Mode name [dev, prod, ...]
+        description: "Mode name [dev, prod, ...]"
         required: false
         type: string
         default: dev
       NODE_RUN_SCRIPT:
-        description: Nodejs run script
+        description: "Nodejs run script"
         required: false
         type: string
-        default: build
-      DOCKERFILE_PATH:
-        description: Path to Dockerfile
-        required: false
-        type: string
-        default: .github/docker/Dockerfile
-      FROZEN_LOCKFILE:
-        description: Add pnpm lockfile strictness; false preserves the existing installation behavior
-        required: false
-        type: boolean
-        default: false
-      INSTALL_SCRIPTS:
-        description: Allow dependency lifecycle scripts; disable after verifying project compatibility
-        required: false
-        type: boolean
-        default: true
-      DIAGNOSTICS:
-        description: Emit safe stage, duration and exit-code diagnostics; no raw subprocess output
-        required: false
-        type: boolean
-        default: false
-      PUBLISH_RECEIPT:
-        description: Save a small non-secret publication journal artifact for one day
-        required: false
-        type: boolean
-        default: true
-    secrets:
-      GH_APP_CREDENTIALS_TOKEN:
-        required: false
-      GCP_SA_KEY_GITHUB_CI:
-        required: true
-      GH_APP_PRIVATE_KEY:
-        required: false
-      GH_PACKAGES_TOKEN:
-        required: false
-    outputs:
-      image_digest:
-        description: Published immutable image digest
-        value: ${{ jobs.publish.outputs.image_digest }}
-      receipt_artifact_id:
-        description: Publication journal artifact ID; empty when disabled or unavailable
-        value: ${{ jobs.publish.outputs.receipt_artifact_id }}
-      receipt_sha256:
-        description: Publication journal directory archive SHA-256; empty when disabled or unavailable
-        value: ${{ jobs.publish.outputs.receipt_sha256 }}
-      image_artifact_id:
-        description: Current-run verified OCI directory artifact ID; one-day retention
-        value: ${{ jobs.package.outputs.artifact_id }}
-      image_artifact_sha256:
-        description: SHA-256 of the OCI directory artifact payload.tar, distinct from image digest
-        value: ${{ jobs.package.outputs.archive_sha256 }}
-permissions:
-  contents: read
-  packages: read
+        default: "build"
 jobs:
-  package:
+  build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: GitHub App authentication
-      id: app_auth
-      uses: lctech-tw/util_actions/.github/actions/auth-github-app@main
-      with:
-        gh_app_credentials_token: ${{ secrets.GH_APP_CREDENTIALS_TOKEN }}
-        client_id: ${{ vars.CI_GH_APP_CLIENT_ID }}
-        private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-        org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-        extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-        repositories: ${{ vars.CI_GH_APP_REPOSITORIES }}
-        extra_repositories: ${{ vars.CI_GH_APP_EXTRA_REPOSITORIES }}
-        permission_contents: read
-    - name: Authenticate private package registry
-      uses: lctech-tw/util_actions/.github/actions/auth-npm@main
-      with:
-        token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-        extra_org: ${{ vars.CI_GH_APP_EXTRA_ORG }}
-        org: ${{ vars.CI_GH_APP_ORG || 'lctech-tw' }}
-    - name: Set up pnpm and Node.js
-      uses: lctech-tw/util_actions/.github/actions/setup-node@main
-    - name: Build dependencies
-      env:
-        CI_VALUE_1: ${{ inputs.NODE_RUN_SCRIPT }}
-        STRICT_LOCKFILE: ${{ inputs.FROZEN_LOCKFILE }}
-        INSTALL_SCRIPTS: ${{ inputs.INSTALL_SCRIPTS }}
-      run: 'install_flags=()
-
-        if [[ "$INSTALL_SCRIPTS" == false ]]; then install_flags+=(--ignore-scripts); fi
-
-        pnpm_flags=("${install_flags[@]}")
-
-        if [[ "$STRICT_LOCKFILE" == true ]]; then pnpm_flags+=(--frozen-lockfile); fi
-
-        pnpm install "${pnpm_flags[@]}"
-
-        rm -rf ~/.netrc .npmrc
-
-        '
-    - name: Clear private dependency credentials
-      if: always()
-      uses: lctech-tw/util_actions/.github/actions/cleanup-auth@main
-    - name: Build
-      env:
-        CI_VALUE_1: ${{ inputs.NODE_RUN_SCRIPT }}
-      run: 'pnpm run ${CI_VALUE_1}
-
-        '
-    - name: Image package
-      uses: lctech-tw/util_actions/.github/actions/image-package@main
-      with:
-        dockerfile_path: ${{ inputs.DOCKERFILE_PATH }}
-        diagnostics: ${{ inputs.DIAGNOSTICS }}
-    - name: Directory artifact
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: upload
-        source_path: .ci-image
-        name_prefix: image
-        max_bytes: '4294967296'
-      id: image
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      artifact_id: ${{ steps.image.outputs.artifact_id }}
-      archive_sha256: ${{ steps.image.outputs.sha256 }}
-  publish:
-    needs: package
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      image_digest: ${{ steps.docker.outputs.digest }}
-      receipt_artifact_id: ${{ steps.receipt.outputs.artifact_id }}
-      receipt_sha256: ${{ steps.receipt.outputs.sha256 }}
-    steps:
-    - name: Install archive transport before authentication
-      run: 'sudo apt-get update
-
-        sudo apt-get install --no-install-recommends -y skopeo
-
-        '
-    - name: Directory artifact
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: download
-        destination_path: .ci-image
-        artifact_id: ${{ needs.package.outputs.artifact_id }}
-        expected_sha256: ${{ needs.package.outputs.archive_sha256 }}
-        max_bytes: '4294967296'
-    - name: Authenticate to Google Cloud and Docker
-      uses: lctech-tw/util_actions/.github/actions/auth-gcp@main
-      with:
-        gcp_sa_key: ${{ secrets.GCP_SA_KEY_GITHUB_CI }}
-        docker_registry_host: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-    - name: Image publish
-      uses: lctech-tw/util_actions/.github/actions/image-publish@main
-      with:
-        app_name: ${{ inputs.APP_NAME }}
-        app_docker_repositories: ${{ inputs.APP_DOCKER_REPOSITORIES }}
-        zmode: ${{ inputs.ZMODE }}
-        diagnostics: ${{ inputs.DIAGNOSTICS }}
-        receipt_path: ${{ inputs.PUBLISH_RECEIPT && '.ci-release/receipt.json' || '' }}
-      id: docker
-    - name: Preserve publication journal after success or failure
-      id: receipt
-      if: always() && inputs.PUBLISH_RECEIPT && hashFiles('.ci-release/receipt.json') != ''
-      continue-on-error: true
-      uses: lctech-tw/util_actions/.github/actions/directory-artifact@main
-      with:
-        mode: upload
-        source_path: .ci-release
-        max_files: '1'
-        max_bytes: '65536'
-        retention_days: '1'
-        name_prefix: publish-receipt
-    - name: Report publication journal upload failure
-      if: always() && steps.receipt.outcome == 'failure'
-      run: 'echo "::warning::Publication journal upload failed; registry publication status is independent. Preserve
-        the job diagnostics before retrying."
-
-        '
+      - uses: actions/checkout@v7
+      - name: ⚙️ Obtain GitHub App Installation Access Token
+        id: githubAppAuth
+        run: |
+          TOKEN=$(npx obtain-github-app-installation-access-token ci ${{secrets.GH_APP_CREDENTIALS_TOKEN}})
+          echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
+      - name: ⚙️ Setting GitHub Auth
+        run: git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
+        env:
+          GITHUB_TOKEN: ${{steps.githubAppAuth.outputs.token}}
+      - name: Authenticate with GitHub package registry
+        run: |
+          rm -rf .npmrc
+          echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc 
+          echo "@lctech-tw:registry=https://npm.pkg.github.com/" >> .npmrc
+      - name: ⚙️ Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{secrets.GCP_SA_KEY_GITHUB_CI}}
+      - name: ⚙️ Setting docker auth
+        run: gcloud auth configure-docker -q && gcloud auth configure-docker $(echo ${{inputs.APP_DOCKER_REPOSITORIES}}  | cut -d "/" -f 1) -q
+      - name: ⚙️ Set up Pnpm
+        uses: pnpm/action-setup@v6
+      - name: ⚙️ Set up Nodejs
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - name: ⚙️ Build Nodejs
+        run: pnpm i && rm -rf ~/.netrc .npmrc && pnpm run ${{inputs.NODE_RUN_SCRIPT}}
+      - name: ⛴ Set up Docker QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: ⛴ Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: ⛴ Docker build / tag / push
+        uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          push: true
+          cache-to: type=gha,mode=max
+          cache-from: type=gha
+          file: .github/docker/Dockerfile
+          tags: |
+            ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:latest
+            ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{github.sha}}
+            ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-latest
+            ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{inputs.ZMODE}}-${{github.run_number}}
+            ${{inputs.APP_DOCKER_REPOSITORIES}}/${{inputs.APP_NAME}}:${{github.ref_name}}-${{github.run_number}}
