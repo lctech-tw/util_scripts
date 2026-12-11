@@ -189,12 +189,12 @@ set_slack_group_config() {
     echo "NOTIFY_SLACK_URL_RDC04: ${NOTIFY_SLACK_URL_RDC04}"
     SLACK_URL=$(gcloud secrets versions access latest --secret=slack_url_txg-cicd --project=jkf-servers)
     ICON=":hehe:"
-    ERROR_USER='ray'
+    ERROR_USER='freddie9527'
     ;;
   *)
     echo "@ SLACK_GROUP -> default"
     SLACK_URL=$(gcloud secrets versions access latest --secret=slack_url --project=jkf-servers)
-    ERROR_USER='bang.wang'
+    ERROR_USER='freddie9527'
     ;;
   esac
 }
