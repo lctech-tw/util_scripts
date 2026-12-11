@@ -52,18 +52,13 @@ jobs:
           SLACK_ALOLA: ${{ secrets.NOTIFY_SLACK_URL_ALOLA || vars.NOTIFY_SLACK_URL_ALOLA }}
           SLACK_DEFAULT: ${{ secrets.NOTIFY_SLACK_URL_DEFAULT || vars.NOTIFY_SLACK_URL_DEFAULT }}
         run: |
-          case "$CI_STATUS" in
-            cancelled) exit 0 ;;
-            success) COLOR='#36a64f'; TITLE="✅ $REPOSITORY" ;;
-            failure|skipped) COLOR='#EA0000'; TITLE="⚠️ $REPOSITORY" ;;
-            *) echo 'Invalid CI status' >&2; exit 1 ;;
-          esac
+          [[ "$CI_STATUS" == "cancelled" ]] && exit 0
           case "$GROUP" in
-            avplus|rdc02) SLACK_URL="$SLACK_RDC02"; ICON=':github:' ;;
-            jvid|rdc03) SLACK_URL="$SLACK_RDC03"; ICON=':jvid-rd:' ;;
-            jkface|rdc04) SLACK_URL="$SLACK_RDC04"; ICON=':hehe:' ;;
-            alola) SLACK_URL="$SLACK_ALOLA"; ICON=':pokemon-e:' ;;
-            *) SLACK_URL="$SLACK_DEFAULT"; ICON=':github:' ;;
+            avplus|rdc02) SLACK_URL="$SLACK_RDC02"; ICON=':github:'; ERROR_USER='freddie9527' ;;
+            jvid|rdc03) SLACK_URL="$SLACK_RDC03"; ICON=':jvid-rd:'; ERROR_USER='' ;;
+            jkface|rdc04) SLACK_URL="$SLACK_RDC04"; ICON=':hehe:'; ERROR_USER='freddie9527' ;;
+            alola) SLACK_URL="$SLACK_ALOLA"; ICON=':pokemon-e:'; ERROR_USER='' ;;
+            *) SLACK_URL="$SLACK_DEFAULT"; ICON=':github:'; ERROR_USER='freddie9527' ;;
           esac
           if [[ -z "$SLACK_URL" ]]; then
             echo '::warning::Slack webhook unavailable; notification skipped.'
@@ -71,10 +66,42 @@ jobs:
           fi
           echo "::add-mask::$SLACK_URL"
           [[ "$SLACK_URL" == https://hooks.slack.com/services/* ]] || { echo 'Invalid Slack webhook host' >&2; exit 1; }
-          AUTHOR="${TAG_USER:-$ACTOR}"
+          if [[ -z "$TAG_USER" ]]; then
+            if curl -fsSL --connect-timeout 10 --max-time 30 -o nametable.sh https://raw.githubusercontent.com/lctech-tw/util_scripts/main/nametable.sh; then
+              AUTHOR_NAME=$(bash ./nametable.sh "$ACTOR")
+            else
+              AUTHOR_NAME="${ACTOR#lctech-}"
+            fi
+          else
+            AUTHOR_NAME="$TAG_USER"
+          fi
+          if [[ "$AUTHOR_NAME" == \<@*\> || "$AUTHOR_NAME" == \<!*\> ]]; then
+            AUTHOR_TAG="$AUTHOR_NAME"
+          else
+            AUTHOR_TAG="<@${AUTHOR_NAME}>"
+          fi
+          case "$CI_STATUS" in
+            cancelled) exit 0 ;;
+            success)
+              COLOR='#36a64f'
+              TITLE="✅ $REPOSITORY"
+              AUTHOR_LINE="$ICON $ACTOR"
+              PRETEXT=$'[ GitHub Actions ] :approved: \n '"$EVENT_NAME / $BRANCH_NAME / $WORKFLOW / $RUN_NUMBER / $AUTHOR_TAG"
+              ;;
+            failure|skipped)
+              COLOR='#EA0000'
+              TITLE="⚠️ $REPOSITORY"
+              AUTHOR_LINE=":rdrr_pa: $ACTOR"
+              PRETEXT=$'[ GitHub Actions ] :github-changes-requested: \n '"$EVENT_NAME / $BRANCH_NAME / $WORKFLOW / $RUN_NUMBER / $AUTHOR_TAG"
+              if [[ -n "$ERROR_USER" ]]; then
+                PRETEXT="$PRETEXT / <@${ERROR_USER}>"
+              fi
+              ;;
+            *) echo 'Invalid CI status' >&2; exit 1 ;;
+          esac
           PAYLOAD=$(jq -cn --arg color "$COLOR" --arg title "$TITLE" \
-            --arg pretext "[ GitHub Actions ] $EVENT_NAME / $BRANCH_NAME / $WORKFLOW / $RUN_NUMBER / $AUTHOR" \
-            --arg author "$ICON $ACTOR" --arg link "https://github.com/$REPOSITORY" \
+            --arg pretext "$PRETEXT" \
+            --arg author "$AUTHOR_LINE" --arg link "https://github.com/$REPOSITORY" \
             --arg message "$COMMIT_MESSAGE" \
             '{attachments:[{color:$color,pretext:$pretext,author_name:$author,title:$title,title_link:$link,text:$message}]}')
           curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
