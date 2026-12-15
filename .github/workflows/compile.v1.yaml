@@ -39,19 +39,22 @@ jobs:
       contents: write
       packages: write
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
       - name: ⚙️ Obtain GitHub App Installation Access Token
         id: githubAppAuth
         run: |
           TOKEN=$(npx obtain-github-app-installation-access-token ci ${{ secrets.GH_APP_CREDENTIALS_TOKEN }})
           echo "::add-mask::$TOKEN" && echo "::set-output name=token::$TOKEN"
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          token: ${{ inputs.push_with_app_token && steps.githubAppAuth.outputs.token || github.token }}
       - name: Setup Git
         run: |
           git config --global url."https://oauth2:$GITHUB_TOKEN@github.com/lctech-tw".insteadOf "https://github.com/lctech-tw"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
         env:
+        
           GITHUB_TOKEN: ${{ steps.githubAppAuth.outputs.token }}
       - name: Update Version
         run: |
@@ -149,4 +152,4 @@ jobs:
         uses: lctech-tw/git-auto-commit-action@v5
         with:
           tagging_message: "v${{ env.TAG_VERSION }}"
-          commit_message: "Auto-Compile - ${{ github.event.head_commit.message }}"
+          commit_message: "Auto-Compile - ${{ github.event.head_commit.message }}${{ inputs.push_with_app_token && ' [skip ci]' || '' }}"
