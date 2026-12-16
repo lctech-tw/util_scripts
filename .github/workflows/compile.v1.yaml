@@ -32,6 +32,10 @@ on:
         default: "false"
         type: string
 
+      push_with_app_token:
+        description: "Optional: push commit/tag with the CI GitHub App token (for repos whose main ruleset bypasses only the App)"
+        default: false
+        type: boolean
 jobs:
   compile:
     runs-on: ubuntu-latest
